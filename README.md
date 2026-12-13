@@ -8,9 +8,9 @@ roughly how many records, and how sure the finding is. It runs on your own machi
 network. Nothing it reads leaves the organisation, and its reports never contain the
 values themselves.
 
-> **Status: early development (phase 0).** The detectors and their tests exist; scanning
-> files and databases arrives with version 0.1.0. The commands below are planned, not
-> yet available.
+> **Status: early development (phase 0).** The detectors and their tests exist. Scanning
+> files arrives with version 0.1.0 and databases with 0.2.0; the commands below are
+> planned, not yet available.
 
 ## What it detects
 
@@ -29,6 +29,9 @@ column full of 11-digit numbers does not turn into an identity-number column. Ea
 finding carries a confidence level (high, medium, low) and the reason for it.
 
 ## Privacy principles
+
+These are the rules Künye is built to; the ones about reports, databases and
+connections take effect as those features arrive.
 
 - Reports show locations, counts, ratios, confidence and **masked** samples
   (`12*******90`); at most four characters of a value are ever visible.
@@ -94,6 +97,9 @@ Quality gate, run before every commit:
 ```
 ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=90
 ```
+
+pytest runs with `--assert=plain`, so a failing test cannot print a generated value into
+a CI log; add `--assert=rewrite` locally when you need detailed comparisons.
 
 Test data is generated at run time from seeded generators (`kunye.synthetic`). Never
 commit real personal data, and never commit a checksum-valid identity number, IBAN or

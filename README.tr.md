@@ -8,9 +8,9 @@ veri var, yaklaşık kaç kayıt var ve bulgu ne kadar kesin. Kendi bilgisayarı
 ağınızda çalışır. Okuduğu hiçbir veri kurumun dışına çıkmaz; raporlarda değerlerin
 kendisi asla yer almaz.
 
-> **Durum: geliştirme aşamasında (faz 0).** Tespit ediciler ve testleri hazır; dosya ve
-> veritabanı taraması 0.1.0 sürümüyle gelecek. Aşağıdaki komutlar planlanan
-> kullanımdır, henüz çalışmaz.
+> **Durum: geliştirme aşamasında (faz 0).** Tespit ediciler ve testleri hazır. Dosya
+> taraması 0.1.0, veritabanı taraması 0.2.0 sürümüyle gelecek; aşağıdaki komutlar
+> planlanan kullanımdır, henüz çalışmaz.
 
 ## Neleri bulur
 
@@ -29,6 +29,9 @@ sayılarla dolu bir sipariş numarası sütunu kimlik numarası sütunu sanılma
 güven seviyesi (yüksek, orta, düşük) ve bu seviyenin gerekçesiyle gelir.
 
 ## Gizlilik ilkeleri
+
+Künye bu kurallara göre geliştiriliyor; raporlar, veritabanları ve bağlantılarla ilgili
+olanlar bu özellikler geldikçe yürürlüğe girer.
 
 - Raporlarda yalnızca konum, sayı, oran, güven seviyesi ve **maskeli** örnek
   (`12*******90`) yer alır; bir değerin en fazla dört karakteri görünür. `--no-samples`
@@ -91,6 +94,9 @@ Her committen önce geçmesi gereken kalite kapısı:
 ```
 ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=90
 ```
+
+pytest `--assert=plain` ile çalışır; böylece başarısız bir test, üretilmiş bir değeri CI
+loguna yazamaz. Yerelde ayrıntılı karşılaştırma gerektiğinde `--assert=rewrite` ekleyin.
 
 Test verisi çalışma anında, sabit seed'li üreteçlerle (`kunye.synthetic`) üretilir. Repoya
 asla gerçek kişisel veri koymayın; kontrol hanesi geçerli bir kimlik numarası, IBAN veya
