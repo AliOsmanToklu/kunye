@@ -32,5 +32,12 @@
   "category.cinsel_hayat": "Cinsel Hayat",
   "category.ceza_mahkumiyeti_ve_guvenlik_tedbirleri": "Ceza Mahkumiyeti ve Güvenlik Tedbirleri",
   "category.biyometrik_veri": "Biyometrik Veri",
-  "category.genetik_veri": "Genetik Veri"
+  "category.genetik_veri": "Genetik Veri",
+
+  "data_type.tckn": "T.C. Kimlik Numarası (YKN dahil)",
+  "data_type.iban": "IBAN",
+  "data_type.phone": "Telefon Numarası",
+  "data_type.email": "E-Posta Adresi",
+  "data_type.plate": "Araç Plakası",
+  "data_type.card": "Kredi Kartı Numarası"
 }
