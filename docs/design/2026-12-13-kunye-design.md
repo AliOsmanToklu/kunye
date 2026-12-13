@@ -242,7 +242,7 @@ sampled (≤ 3 per field). `--no-samples` removes samples from every output.
 | Type | Example of the masked form | Shown |
 |---|---|---|
 | TCKN / YKN | `12*******90` | first 2, last 2 (`99` reveals a YKN) |
-| IBAN | `TR** **** **** **** **** **90` | country, last 2 |
+| IBAN | `TR** **** **** **** **** **** 90` | country, last 2 |
 | Phone | `+90 5** *** ** 67` | first digit of the national number, last 2 |
 | E-mail | `a***@***.com` | first character, plus the top-level domain (not counted: it identifies no one) |
 | Plate | `34 *****` | city code |

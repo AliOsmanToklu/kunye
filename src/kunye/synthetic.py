@@ -38,3 +38,19 @@ def mutate_digit(rng: random.Random, value: str) -> str:
     position = rng.choice(positions)
     digit = rng.choice([char for char in "0123456789" if char != value[position]])
     return value[:position] + digit + value[position + 1 :]
+
+
+def iban(rng: random.Random) -> str:
+    """A valid Turkish IBAN (canonical form) whose account part is not a placeholder."""
+    while True:
+        bank = "".join(rng.choice("0123456789") for _ in range(5))
+        account = "".join(rng.choice("0123456789") for _ in range(16))
+        if few_distinct(account):
+            continue
+        bban = bank + "0" + account
+        return f"TR{98 - int(bban + '292700') % 97:02d}{bban}"
+
+
+def format_iban(value: str) -> str:
+    """``value`` in groups of four, the way banks print it."""
+    return " ".join(value[start : start + 4] for start in range(0, len(value), 4))
