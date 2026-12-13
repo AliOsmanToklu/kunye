@@ -1,0 +1,91 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kunye"
+dynamic = ["version"]
+description = "Find personal data (TCKN, IBAN, phone, e-mail, plate, card) in files and databases and build a KVKK inventory, on your own network"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ali Osman Toklu" }]
+requires-python = ">=3.11"
+# The core has no runtime dependencies on purpose: it runs inside other people's
+# networks, where every dependency is something to audit. Connectors come as extras.
+dependencies = []
+keywords = ["kvkk", "gdpr", "privacy", "pii", "data-discovery", "inventory", "verbis"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Natural Language :: Turkish",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-cov>=7.1",
+    "hypothesis>=6.170",
+    "pytest-socket>=0.8",
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<3",
+]
+
+[project.scripts]
+kunye = "kunye.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "kunye.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kunye = ["py.typed", "locale/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --assert=plain: a failing assert must not print a generated value into a (public)
+# CI log; pass --assert=rewrite locally for detailed comparisons while debugging.
+addopts = "-ra --disable-socket --assert=plain"
+filterwarnings = ["error::ResourceWarning"]
+
+[tool.coverage.run]
+source = ["kunye"]
+branch = true
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# Design documents hold sketches, not code: their aligned comments are deliberate.
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "S"]
+ignore = [
+    "RUF001", # Turkish text legitimately contains characters like "ı"
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# asserts; seeded random.Random for test data; subprocess with sys.executable and git
+"tests/**" = ["S101", "S311", "S603", "S607"]
+# synthetic test data: non-cryptographic randomness is the point
+"src/kunye/synthetic.py" = ["S311"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src", "tests"]

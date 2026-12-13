@@ -177,7 +177,7 @@ Each detector is a module of pure functions plus a frozen `Detector` record:
 ```python
 @dataclass(frozen=True, slots=True)
 class Candidate:
-    start: int          # span in the original text (for the context window)
+    start: int          # span in the normalised text (find and the context window both use it)
     end: int
     value: str          # normalised candidate
 
@@ -214,7 +214,7 @@ matches. The rule is generic so that the test suite never needs a literal valid 
 | **Phone** | optional `+90` / `0090` / `90`, or trunk `0`; 10-digit national number; separators space, `-`, `.`, parentheses around the area code | first three digits are a geographic area code (2xx–4xx) or a mobile prefix (5xx) from BTK's national numbering plan; 8xx/9xx service numbers (0800, 0850, 0900) are businesses, counted as `service_numbers`, not matches | ≤ 2 distinct digits in the subscriber part | STRUCTURE | high, depends on prefix |
 | **E-mail** | pragmatic pattern: local part `[A-Za-z0-9._%+-]{1,64}`, `@`, LDH labels, alphabetic or `xn--` TLD, ≤ 254 chars | no leading/trailing/double dots; labels do not start or end with `-` | RFC 2606/6761 names: `example.com/.net/.org`, `.test`, `.example`, `.invalid`, `.localhost` | STRUCTURE | ≈ 0 |
 | **Plate** | after uppercasing (`ı`/`i` → `I`) and removing spaces/dashes, optional leading `TR` dropped | plate's `TR_PLATE_RE`: city code 01–81 + `A 1234(5)` / `AB 123(4)` / `ABC 12(3)` | – | STRUCTURE | high for codes like SKUs |
-| **Card** | 13–19 digits, contiguous or in groups split by single spaces/dashes | Luhn, **and** issuer prefix + length from a table: Visa 4 (13/16/19), Mastercard 51–55 and 2221–2720 (16), Amex 34/37 (15), Troy 9792 (16), Discover, JCB, Diners, UnionPay | account part uses ≤ 2 distinct digits | CHECKSUM | ≈ 3 % of random 16-digit numbers |
+| **Card** | 13–19 digits, contiguous or in groups split by single spaces/dashes | Luhn, **and** issuer prefix + length from a table: Visa 4 (13/16/19), Mastercard 51–55 and 2221–2720 (16), Amex 34/37 (15), Troy 9792 and 2205 (16), Discover, JCB, Diners, UnionPay, Maestro, Mir (full table and sources in `card.py`) | account part uses ≤ 2 distinct digits | CHECKSUM | ≈ 3 % of random 16-digit numbers |
 
 \* share of random candidates of the right shape that pass validation; what the field
 rules (§7) must overcome.
@@ -224,15 +224,30 @@ Notes:
 - **Plate, from the `plate` project.** Künye reuses the city-code/letter/digit grammar
   of `TR_PLATE_RE` and the `TR` prefix drop from `fix_turkish`, but **not** its
   letter→digit OCR corrections (O→0, S→5…): Künye reads typed text, and "repairing" it
-  would turn non-plates into plates. Whether Q, W and X occur on Turkish plates is
-  checked against the traffic regulation in phase 0; until then `[A-Z]` as in `plate`.
+  would turn non-plates into plates. The letter/digit groups match Karayolları Trafik
+  Yönetmeliği art. 55 as amended in the Resmî Gazete of 19.02.2014; the letters
+  themselves come from Emniyet Genel Müdürlüğü lists the regulation does not publish,
+  so `[A-Z]` is kept as in `plate`.
 - **Card issuer table.** IMEIs (15 digits, Luhn-valid, usually starting `35`) and SIM
   ICCIDs (`89…`, Luhn-valid) fail the prefix/length check, which is why it exists. The
   ranges are checked against the schemes' public documentation in phase 0.
-- **Phone prefix lists** are copied from BTK's numbering plan in phase 0, with the source
-  and date in the module docstring.
+- **Phone prefix lists** (`detectors/_btk.py`): BTK, Ulusal Numaralandırma Planı,
+  https://www.btk.gov.tr/ulusal-numaralandirma-plani: the `CN<code>.xls` files (82
+  geographic area codes), `MN.xls` (Mobil Numaralar) and `SMSH.xls` (Sanal Mobil Şebeke
+  Hizmet Numaraları), report date 12.12.2026, retrieved 2026-12-13; blocks marked
+  "Kullanılıyor" only. Refresh when BTK allocates new blocks.
 - Card numbers stored as numbers in Excel are already corrupted (15 significant
   digits); the report cannot fix that and does not try.
+- **Card followed by a short number.** In `<4 groups> 12/27` or `<4 groups> 123` the
+  short number is an expiry date or a CVV: a fifth group is kept only when the longer
+  number validates (17–19 digit cards), otherwise the four groups are the candidate.
+- **Dotted phones and IPv4.** `aaa.bbb.cc.dd` without a prefix, all four groups ≤ 255,
+  is an IPv4 address (area codes 212–252 fit), not a phone; with a trunk `0` or `+90`,
+  or with a group above 255, it is read as a phone.
+- **E-mail look-alikes.** A last label that is a common file extension (`logo@2x.png`,
+  `bundle@1.2.js`) makes the value invalid. A candidate inside the user-information part
+  of a URL (`scheme://user:password@host`) is not an address and is skipped, so a
+  connection string never shows up as an e-mail sample.
 
 ### 6.3 Masking
 
@@ -242,9 +257,9 @@ sampled (≤ 3 per field). `--no-samples` removes samples from every output.
 | Type | Example of the masked form | Shown |
 |---|---|---|
 | TCKN / YKN | `12*******90` | first 2, last 2 (`99` reveals a YKN) |
-| IBAN | `TR** **** **** **** **** **90` | country, last 2 |
+| IBAN | `TR** **** **** **** **** **** 90` | country, last 2 |
 | Phone | `+90 5** *** ** 67` | first digit of the national number, last 2 |
-| E-mail | `a***@***.com` | first character, plus the top-level domain (not counted: it identifies no one) |
+| E-mail | `a***@***.com` | first character, plus the top-level domain when it is a two-letter country code or a common generic TLD (not counted: it identifies no one); any other last label is shown as `***` |
 | Plate | `34 *****` | city code |
 | Card | `**** **** **** 1234` | last 4 (stricter than PCI DSS's first-6/last-4) |
 
@@ -277,17 +292,18 @@ Derived: **validity** `v = valid / candidates`, **ratio** `r = valid / non_empty
 
 The name is case-folded, Turkish letters are folded (ç→c, ğ→g, ı/İ→i, ö→o, ş→s, ü→u) and
 split on non-alphanumerics, camelCase and letter/digit boundaries: `TCKimlikNo` →
-`tc kimlik no`. A hint matches as a whole token, or as a substring of the joined name
-when it has at least 5 letters (`tckimlikno`, `musteritelefon`).
+`tc kimlik no`. Single letters joined by dots become one word first (`T.C. No` →
+`tc no`). A hint matches as a whole token, or as a substring of the joined name when it
+has at least 5 letters (`tckimlikno`, `musteritelefon`, `kartnumarasi`).
 
 | Type | Positive hints (Turkish and English) |
 |---|---|
-| tckn | tc, tckn, tcno, tc kimlik, kimlik no, kimlik, vatandaslik no, ykn, yabanci kimlik, national id, citizen id, identity number, id number |
-| iban | iban, bank account, account number, hesap no |
+| tckn | tc, tckn, tcno, tckno, tc kimlik, kimlik no, kimlik, vatandaslik no, ykn, yabanci kimlik, national id, citizen id, identity number, id number |
+| iban | iban, bank account, account number, hesap no, hesap numara |
 | phone | telefon, tel, gsm, cep, cep tel, faks, fax, phone, mobile, msisdn |
 | email | eposta, e posta, email, e mail, mail |
 | plate | plaka, arac plaka, plate, license plate, licence plate, vehicle plate |
-| card | kart no, kredi karti, kk no, card number, cc number, pan |
+| card | kart no, kart numara, kredi karti, kk no, card number, cc number, pan |
 
 **Contrary hints** (any type): siparis, order, fatura, invoice, ref, referans, takip,
 tracking, kargo, barkod, barcode, sku, stok, urun, product, seri, serial, imei, iccid,
@@ -613,8 +629,9 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 - ruff: kalkan's rule set (`E F W I UP B SIM RUF S`), line length 100, target py311,
   RUF001–003 ignored for Turkish text.
 - mypy: `strict = true` over `src`, `tests`, `scripts`.
-- pytest: `filterwarnings = ["error::ResourceWarning"]`, `--disable-socket` by default,
-  branch coverage ≥ 90 %.
+- pytest: `filterwarnings = ["error::ResourceWarning"]`, `--disable-socket` and
+  `--assert=plain` by default (a failing assert must not print a generated value into a
+  public CI log), branch coverage ≥ 90 %.
 - Hypothesis property tests, at least: generated valid numbers validate; every
   single-digit substitution of a valid TCKN, IBAN or card number fails validation (a
   property of all three algorithms); masks never show more than four characters of the
@@ -639,8 +656,10 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 - Test data comes from `kunye.synthetic` at run time with fixed seeds;
   `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL, TXT
   and SQLite samples plus an `expected.json` manifest of what each field holds.
-- No valid identity number, IBAN or card number is written into a tracked file, even in
-  tests; the repo-hygiene test (T11) enforces it. Invalid near-misses are fine.
+- No valid identity number, IBAN or card number, and no real-looking phone number, is
+  written into a tracked file, even in tests; the repo-hygiene test (T11) enforces it
+  over every file git would commit (`git ls-files --cached --others --exclude-standard`).
+  Invalid near-misses and placeholders (`0555 111 00 00`) are fine.
 - Commits are small and carry only the author's name.
 
 ### 10.5 i18n
