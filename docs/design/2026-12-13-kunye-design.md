@@ -378,9 +378,17 @@ cell, folded like names):
   word nearby (sipariş, fatura, order, ref, takip, kargo, barkod, seri no, imei)
   unless a context word is also present.
 
-Context words: tckn: tc, t.c., tckn, kimlik, vatandaşlık, ykn · iban: iban, hesap, banka,
-havale, eft · phone: tel, telefon, gsm, cep, numara, whatsapp, faks · plate: plaka, araç,
+Context words: tckn: tc, t.c., tckn, kimlik, kimliği, vatandaşlık, ykn · iban: iban, hesap,
+banka, havale, eft · phone: tel, telefon, gsm, cep, whatsapp, faks · plate: plaka, araç,
 araba, otopark · card: kart, kredi kartı, visa, mastercard, troy.
+
+A context word matches where a word starts, so Turkish suffixes still count ("telefonu",
+"kartı"). Words of up to three letters (`tc`, `tel`, `gsm`, `cep`, `ykn`, `eft`) must stand
+alone, so "TCDD" and "televizyon" do not match, and a word cut by the edge of the ±40
+window does not count ("Otel" cut to "tel"). "numara" is not a phone context word (settled
+in phase 1): "Sipariş numarası: 5xx…" would otherwise confirm an order number as a phone.
+Words of four letters or more can still match a longer word ("Kartal", "aracılık"); the
+benchmark measures what that costs.
 
 Field confidence: **high** `confirmed ≥ 3`; **medium** `confirmed ≥ 1`, or `probable ≥ 3`
 with at least half of that type's candidates in the field valid (a notes field full of

@@ -46,7 +46,9 @@ def mutate_digit(rng: random.Random, value: str) -> str:
 def iban(rng: random.Random) -> str:
     """A valid Turkish IBAN (canonical form) whose account part is not a placeholder."""
     while True:
-        bank = "".join(rng.choice("0123456789") for _ in range(5))
+        # Turkish bank codes start with 00 (00010 Ziraat, 00064 İş, ...); random ones
+        # would let spaced synthetic IBANs contain card-shaped digit runs.
+        bank = "00" + "".join(rng.choice("0123456789") for _ in range(3))
         account = "".join(rng.choice("0123456789") for _ in range(16))
         if few_distinct(account):
             continue

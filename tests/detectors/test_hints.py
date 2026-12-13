@@ -1,4 +1,5 @@
 import random
+import unicodedata
 
 import pytest
 
@@ -112,6 +113,42 @@ def test_context_near_looks_after_the_value_and_needs_a_left_boundary() -> None:
     assert hints.context_near(text, *_span(text, value), iban.DETECTOR.context_words)
     text = f"otel {value}"
     assert not hints.context_near(text, *_span(text, value), phone.DETECTOR.context_words)
+
+
+def test_short_context_words_need_a_whole_word() -> None:
+    value = "5" * 11  # any placeholder: only the window around [start, end) matters
+    cases: list[tuple[str, tuple[str, ...], bool]] = [
+        (f"TCDD {value}", ("tc",), False),
+        (f"T.C. {value}", ("tc",), True),
+        (f"televizyon {value}", ("tel",), False),
+        (f"Tel: {value}", ("tel",), True),
+        (f"telefonu {value}", ("telefon",), True),  # longer words keep their suffixes
+    ]
+    for index, (text, words, expected) in enumerate(cases):
+        assert hints.context_near(text, *_span(text, value), words) is expected, index
+
+
+def test_word_cut_by_the_window_edge_is_not_a_word() -> None:
+    value = "5" * 11
+    # The 40-character window starts inside "Otel" and ends inside "Tele".
+    text = "Otel" + " " * 37 + value + " " * 37 + "Tele"
+    assert not hints.context_near(text, *_span(text, value), ("tel",))
+
+
+def test_order_number_phrase_is_not_phone_context() -> None:
+    assert "numara" not in phone.DETECTOR.context_words
+    text = "Sipariş numarası: " + "5" * 10
+    assert not hints.context_near(text, 18, 28, phone.DETECTOR.context_words)
+
+
+def test_kimligi_is_tckn_context() -> None:
+    text = "Kimliği " + "5" * 11
+    assert hints.context_near(text, 8, 19, tckn.DETECTOR.context_words)
+
+
+def test_tokens_of_decomposed_names() -> None:
+    name = unicodedata.normalize("NFD", "MÜŞTERİ_TELEFONU")
+    assert hints.tokens(name) == ("musteri", "telefonu")
 
 
 @pytest.mark.parametrize(

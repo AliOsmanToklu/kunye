@@ -8,6 +8,7 @@ letter and everything is case-folded, so "MÜŞTERİ_TELEFONU", "musteriTelefonu
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
 _TURKISH = str.maketrans("çÇğĞıIİöÖşŞüÜ", "ccggiiioossuu")
@@ -15,10 +16,16 @@ _SEPARATORS = re.compile(r"[\W_]+")
 # Single letters joined by dots ("T.C.", "T.C"): one word once the dots go.
 _ABBREVIATION = re.compile(r"(?<![^\W_])[^\W\d_](?:\.[^\W\d_])+(?![^\W_])")
 _MIN_SUBSTRING_LETTERS = 5
+# Context words this short must stand alone: "tc" is not the start of "TCDD", nor "tel"
+# of "televizyon". Longer words stay left-anchored so that suffixes match ("telefonu").
+_MAX_SHORT_WORD = 3
+_LEADING_PART = re.compile(r"^[^\W_]+")
+_TRAILING_PART = re.compile(r"[^\W_]+$")
 
 
 def fold(text: str) -> str:
-    return text.translate(_TURKISH).casefold()
+    # NFC first: a name typed on macOS arrives decomposed ("u" + combining diaeresis).
+    return unicodedata.normalize("NFC", text).translate(_TURKISH).casefold()
 
 
 def _split_case_and_digits(chunk: str) -> list[str]:
@@ -41,6 +48,7 @@ def _split_case_and_digits(chunk: str) -> list[str]:
 
 def tokens(name: str) -> tuple[str, ...]:
     """The words of a field name, folded."""
+    name = unicodedata.normalize("NFC", name)
     name = _ABBREVIATION.sub(lambda match: match.group().replace(".", ""), name)
     return tuple(
         fold(part)
@@ -134,7 +142,22 @@ def is_free_text_name(name: str) -> bool:
 def context_near(text: str, start: int, end: int, words: Iterable[str], window: int = 40) -> bool:
     """True when one of ``words`` starts within ``window`` characters before or after
     ``text[start:end]``. Only the left edge of a word is anchored, so Turkish suffixes
-    still match ("telefonu", "kartı"); dots are dropped so "T.C." reads as "tc"."""
-    around = fold(text[max(0, start - window) : start] + " " + text[end : end + window])
-    around = around.replace(".", "")
-    return any(re.search(rf"(?<![a-z0-9]){re.escape(word)}", around) for word in words)
+    still match ("telefonu", "kartı"); words of up to three letters must end there too.
+    Dots are dropped so "T.C." reads as "tc". A word cut by the window's edge is not a
+    word: "Otel" cut to "tel" must not count."""
+    left = max(0, start - window)
+    before = text[left:start]
+    if left > 0 and text[left - 1].isalnum():
+        before = _LEADING_PART.sub("", before)
+    right = end + window
+    after = text[end:right]
+    if right < len(text) and text[right].isalnum():
+        after = _TRAILING_PART.sub("", after)
+    around = fold(before + " " + after).replace(".", "")
+    for word in words:
+        pattern = rf"(?<![a-z0-9]){re.escape(word)}"
+        if len(word) <= _MAX_SHORT_WORD:
+            pattern += r"(?![a-z0-9])"
+        if re.search(pattern, around):
+            return True
+    return False

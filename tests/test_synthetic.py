@@ -29,3 +29,8 @@ def test_mutate_digit_skips_non_digits() -> None:
         assert mutated[:3] == "TR-"
         assert mutated[4:] == "-ab"
         assert mutated[3] != "1"
+
+
+def test_iban_bank_code_starts_with_00() -> None:
+    rng = random.Random(7)
+    assert all(synthetic.iban(rng)[4:6] == "00" for _ in range(200))
