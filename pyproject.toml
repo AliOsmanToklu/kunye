@@ -35,6 +35,8 @@ dev = [
     "pytest-socket>=0.8",
     "ruff>=0.17,<0.18",
     "mypy>=2.4,<3",
+    "jsonschema>=4.23",
+    "types-jsonschema",
 ]
 
 [project.scripts]
@@ -55,6 +57,9 @@ testpaths = ["tests"]
 # CI log; pass --assert=rewrite locally for detailed comparisons while debugging.
 addopts = "-ra --disable-socket --assert=plain"
 filterwarnings = ["error::ResourceWarning"]
+# Tests write generated (synthetic but checksum-valid) values into tmp_path: keep none
+# of those directories once the session ends.
+tmp_path_retention_policy = "none"
 
 [tool.coverage.run]
 source = ["kunye"]

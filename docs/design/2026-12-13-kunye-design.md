@@ -487,7 +487,7 @@ ScanReport
   tool             {name: "kunye", version}
   started_at, finished_at        ISO 8601, UTC
   settings         {sample_size, samples_included, limits}
-  summary          {sources, containers, fields_scanned,
+  summary          {sources, containers, fields_scanned, fields_with_detections,
                     detections: {high, medium, low}, skipped}
   sources[]        SourceResult
 
@@ -502,7 +502,9 @@ SourceResult
 ContainerResult
   name             relative path, "file › sheet", "schema.table", S3 key
   kind             csv | xlsx_sheet | json | jsonl | text | table | ...
-  rows_read, rows_sampled, row_estimate, truncated
+  rows_read, rows_sampled, row_estimate
+  truncated        null, or why only part was read: a limit's name
+                   (max_rows_read, max_file_bytes, ...) or parse_error
   fields_scanned
   fields[]         FieldResult (only fields with a detection)
 
@@ -524,7 +526,8 @@ Detection
 ```
 
 JSON keys and enum values are English ASCII identifiers; display text comes from the
-catalog. `schemas/report.v1.json` describes this shape and every JSON report produced in
+catalog. Times are whole seconds in UTC (`2026-12-13T11:05:00Z`). The JSON report carries no
+confidentiality line: it is a data format, and the text report keeps the line (T10). `schemas/report.v1.json` describes this shape and every JSON report produced in
 the tests is validated against it. A breaking change bumps `format_version`.
 
 ### 9.2 Formats

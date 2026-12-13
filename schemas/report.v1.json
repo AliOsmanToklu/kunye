@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AliOsmanToklu/kunye/schemas/report.v1.json",
+  "title": "Künye scan report, format_version 1",
+  "description": "Locations, counts, ratios, confidence levels, codes and masked samples. Never a raw value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "tool", "started_at", "finished_at", "settings", "summary", "sources"],
+  "properties": {
+    "format_version": {"const": "1"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "kunye"},
+        "version": {"type": "string"}
+      }
+    },
+    "started_at": {"$ref": "#/$defs/timestamp"},
+    "finished_at": {"$ref": "#/$defs/timestamp"},
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_size", "samples_included", "limits"],
+      "properties": {
+        "sample_size": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "samples_included": {"type": "boolean"},
+        "limits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "containers", "fields_scanned", "fields_with_detections", "detections", "skipped"],
+      "properties": {
+        "sources": {"$ref": "#/$defs/count"},
+        "containers": {"$ref": "#/$defs/count"},
+        "fields_scanned": {"$ref": "#/$defs/count"},
+        "fields_with_detections": {"$ref": "#/$defs/count"},
+        "detections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["high", "medium", "low"],
+          "properties": {
+            "high": {"$ref": "#/$defs/count"},
+            "medium": {"$ref": "#/$defs/count"},
+            "low": {"$ref": "#/$defs/count"}
+          }
+        },
+        "skipped": {"$ref": "#/$defs/count"}
+      }
+    },
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "timestamp": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "params": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "location", "status", "error", "containers", "skipped"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/source_kind"},
+        "location": {"type": "string"},
+        "status": {"$ref": "#/$defs/source_status"},
+        "error": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code"],
+              "properties": {"code": {"$ref": "#/$defs/error_code"}}
+            }
+          ]
+        },
+        "containers": {"type": "array", "items": {"$ref": "#/$defs/container"}},
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "code", "params"],
+            "properties": {
+              "item": {"type": "string"},
+              "code": {"$ref": "#/$defs/skip_code"},
+              "params": {"$ref": "#/$defs/params"}
+            }
+          }
+        }
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "rows_read", "rows_sampled", "row_estimate", "truncated", "fields_scanned", "fields"],
+      "properties": {
+        "name": {"type": "string"},
+        "kind": {"$ref": "#/$defs/container_kind"},
+        "rows_read": {"$ref": "#/$defs/count"},
+        "rows_sampled": {"$ref": "#/$defs/count"},
+        "row_estimate": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/count"}]},
+        "truncated": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/truncation"}]},
+        "fields_scanned": {"$ref": "#/$defs/count"},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}}
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "mode", "non_empty", "detections"],
+      "properties": {
+        "name": {"type": "string"},
+        "mode": {"$ref": "#/$defs/field_mode"},
+        "non_empty": {"$ref": "#/$defs/count"},
+        "detections": {"type": "array", "items": {"$ref": "#/$defs/detection"}}
+      }
+    },
+    "detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["data_type", "category", "special", "confidence", "reasons", "stats", "estimated_records", "samples"],
+      "properties": {
+        "data_type": {"$ref": "#/$defs/data_type"},
+        "category": {"$ref": "#/$defs/category"},
+        "special": {"type": "boolean"},
+        "confidence": {"$ref": "#/$defs/confidence"},
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "params"],
+            "properties": {
+              "code": {"$ref": "#/$defs/reason_code"},
+              "params": {"type": "object", "additionalProperties": {"type": "integer"}}
+            }
+          }
+        },
+        "stats": {"type": "object", "additionalProperties": {"type": "number"}},
+        "estimated_records": {"$ref": "#/$defs/count"},
+        "samples": {
+          "description": "Masked values only: every mask hides with at least three stars.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {"type": "string", "pattern": "\\*\\*\\*"}
+        }
+      }
+    },
+    "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card"]},
+    "category": {
+      "enum": [
+        "kimlik", "iletisim", "lokasyon", "ozluk", "hukuki_islem", "musteri_islem",
+        "fiziksel_mekan_guvenligi", "islem_guvenligi", "risk_yonetimi", "finans",
+        "mesleki_deneyim", "pazarlama", "gorsel_ve_isitsel_kayitlar", "diger",
+        "irk_ve_etnik_koken", "siyasi_dusunce", "felsefi_inanc_din_mezhep_ve_diger_inanclar",
+        "kilik_ve_kiyafet", "dernek_uyeligi", "vakif_uyeligi", "sendika_uyeligi",
+        "saglik_bilgileri", "cinsel_hayat", "ceza_mahkumiyeti_ve_guvenlik_tedbirleri",
+        "biyometrik_veri", "genetik_veri"
+      ]
+    },
+    "confidence": {"enum": ["high", "medium", "low"]},
+    "field_mode": {"enum": ["structured", "free_text"]},
+    "container_kind": {"enum": ["csv", "xlsx_sheet", "json", "jsonl", "text", "table"]},
+    "source_kind": {"enum": ["files", "sqlite", "postgres", "mysql", "s3"]},
+    "source_status": {"enum": ["ok", "partial", "failed"]},
+    "error_code": {"enum": ["not_found", "permission_denied", "link", "not_regular", "unsupported_source"]},
+    "skip_code": {
+      "enum": [
+        "unsupported_type", "unsupported_more", "link", "not_regular", "offline_file",
+        "permission_denied", "not_found", "too_large", "zip_limits", "not_xlsx", "read_error",
+        "too_deep", "limit_reached", "missing_extra"
+      ]
+    },
+    "truncation": {
+      "enum": ["max_file_bytes", "max_rows_read", "max_cell_chars", "max_json_depth", "max_fields", "parse_error"]
+    },
+    "reason_code": {
+      "enum": [
+        "name_hint", "checksum_valid", "structure_valid", "filled_share", "formatted_phones",
+        "hint_unvalidated", "mixed_column", "contrary_name", "low_diversity", "placeholders",
+        "text_confirmed", "text_probable", "text_valid_share"
+      ]
+    }
+  }
+}
