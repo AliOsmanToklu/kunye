@@ -131,3 +131,16 @@ def format_phone(nsn: str, style: PhoneStyle) -> str:
             return nsn
         case "parens":
             return f"(0{nsn[:3]}) {nsn[3:6]}-{nsn[6:8]}-{nsn[8:]}"
+
+
+_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+
+def email(rng: random.Random) -> str:
+    """A plausible address on a made-up domain under a common Turkish suffix."""
+    local = "".join(rng.choice(_LETTERS) for _ in range(rng.randint(5, 12)))
+    if rng.random() < 0.5:
+        cut = rng.randint(1, len(local) - 1)
+        local = f"{local[:cut]}.{local[cut:]}"
+    label = "".join(rng.choice(_LETTERS) for _ in range(rng.randint(6, 10)))
+    return f"{local}@{label}.{rng.choice(['com', 'net', 'com.tr', 'org.tr'])}"
