@@ -1,0 +1,829 @@
+# Künye: personal-data discovery for KVKK inventories
+
+Status: draft for review, 2026-12-13. Covers the whole product; phases 0–3 in detail,
+phase 4 in outline (each phase-4 item gets its own short design before it starts).
+
+## 1. Purpose
+
+Turkish organisations that process personal data must keep a *kişisel veri işleme
+envanteri* (processing inventory) and, above the thresholds, register it in VERBİS. The
+first question in both is technical: **where is personal data, what kind, how much?** In
+a small business the person who must answer it (the KVKK officer or the IT manager)
+usually finds out by opening spreadsheets and databases by hand.
+
+Künye answers that question automatically. It is a command-line tool and a Python
+library that the organisation runs **on its own machine, inside its own network**. It
+scans files, databases and S3 buckets, finds the fields that hold personal data, and
+writes a plain-Turkish inventory report. Nothing leaves the organisation: the only
+network connections are to the databases and the S3 account the user points it at.
+
+It is also a portfolio project for Python/backend roles, so code quality, tests,
+packaging and a clean git history weigh as much as features.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Find six kinds of personal data with low noise: T.C. kimlik numarası (TCKN) and
+  yabancı kimlik numarası (YKN), Turkish IBAN, phone numbers, e-mail addresses, vehicle
+  plates, payment card numbers.
+- Decide **per field** (column, JSON path, sheet column), not per value, and say why, in
+  a sentence a non-engineer understands.
+- Fill the technical half of the inventory (category, location, record count) and leave
+  the legal half (purpose, legal basis, retention, recipients) as empty columns for the
+  user.
+- Make the false-positive problem measurable: a synthetic benchmark with
+  precision/recall targets that runs in CI.
+- Be safe to run against production data: read-only, bounded, no copies, no leaks.
+
+**Non-goals (this design)**
+
+- Legal advice. The README says so in both languages.
+- Names, addresses, birth dates, free-form health data, images, OCR. (Special-category
+  *field-name hints* come in phase 4.)
+- Changing data: no deletion, masking or encryption of what is found.
+- Exhaustive search. Künye samples; it can miss rare values, and the report says it
+  sampled.
+- A hosted service, telemetry, update checks or any network call beyond the user's own
+  sources.
+
+**Anti-goals: failure even if everything "works"**
+
+- The tool leaks the data it is meant to inventory: into a report, a log, an error
+  message, a temp file, a test snapshot, CI output or the git repo.
+- A scan slows down or locks a production database.
+- Reports so noisy that the real findings drown (the 1-in-100 TCKN false-pass rate on
+  an order-number column, multiplied by a million rows).
+
+## 3. Constraints
+
+- Python ≥ 3.11 (CI: 3.11–3.14 on Linux and Windows; local development on 3.14).
+- Core package has **no runtime dependencies**. Connectors and heavy formats are extras.
+- User-facing text is Turkish and lives in one catalog so that English can be added
+  later. Code, identifiers, docstrings, `README.md` and this document are English;
+  `README.tr.md` is the Turkish README.
+- No real personal data ever enters the repository (see §10.4).
+- Künye will later be wrapped as kale's `data.discover` module. Its output must map
+  cleanly onto kale's contract, but Künye does not depend on kale (§9.5).
+
+## 4. Approaches considered
+
+### 4.1 How a field is classified
+
+| Approach | Trade-off | Verdict |
+|---|---|---|
+| **Rule table over a few field statistics** (validity rate, match ratio, diversity, name hint, format) | Every rule maps to one sentence of the report's reasoning; thresholds are named constants the benchmark measures. Less smooth at the edges. | **Chosen.** |
+| Weighted score 0–100 from the same signals | Smoother, but the reasoning becomes "score 73"; weights are arbitrary and tuning one shifts every data type. | Rejected. |
+| Classifier trained on synthetic data | Learns the generator rather than real data; opaque; adds dependencies. | Rejected. |
+
+### 4.2 Sampling and memory
+
+| Approach | Trade-off | Verdict |
+|---|---|---|
+| **Streaming accumulators**: each sampled value passes through the detectors once and is dropped; per field only counters, keyed digests (for distinct counts) and at most three *masked* samples remain. | Slightly more code (the field's mode is decided at the end from statistics gathered in the same pass). | **Chosen.** Raw values are never buffered. |
+| Buffer a sample of rows, then classify | Simpler code, but holds `sample_size × fields` raw values in memory at once. | Rejected. |
+
+### 4.3 Data models
+
+| Approach | Trade-off | Verdict |
+|---|---|---|
+| **Frozen stdlib dataclasses** + a hand-written JSON Schema (`schemas/report.v1.json`) checked in tests | No runtime dependency; schema written once. | **Chosen.** |
+| pydantic (as in kale) | Validation and schema generation for free, but a runtime dependency in a tool that runs inside other people's networks, where every dependency is an audit item. | Rejected for the core. |
+
+## 5. Architecture
+
+### 5.1 Layout
+
+```
+src/kunye/
+  __init__.py        __version__, public API: scan(), ScanOptions, Limits
+  __main__.py        python -m kunye
+  cli.py             argparse front end, exit codes
+  scan.py            orchestration: sources → classify → ScanReport
+  models.py          frozen dataclasses, FORMAT_VERSION = "1", to_dict/from_dict
+  limits.py          Limits (frozen dataclass, see §8.3)
+  i18n.py            message lookup and formatting
+  locale/tr.json     every user-facing string, keyed by stable ids
+  detectors/
+    __init__.py      Detector, Candidate, DETECTORS (the six, in a fixed order)
+    _text.py         shared normalisation and masking helpers
+    tckn.py  iban.py  phone.py  email.py  plate.py  card.py
+    hints.py         field-name tokeniser; name hints, contrary hints, context words
+  classify.py        per-field accumulators and the rule table (§7)
+  sources/
+    __init__.py      Source / Container protocols, SkipReason codes
+    files/           walk.py, csv_.py, xlsx.py, json_.py, text.py, zipguard.py
+    sqlite.py  postgres.py  mysql.py  s3.py
+    dsn.py           env lookup, password masking
+  report/
+    text.py  json_.py  html.py  pdf.py  inventory.py  compare.py
+    templates/  fonts/ (DejaVu, as in kalkan)
+  synthetic.py       seeded synthetic data generator (tests, samples, benchmark)
+schemas/report.v1.json
+scripts/make_samples.py
+tests/
+docs/design/
+```
+
+### 5.2 Data flow
+
+```
+Source ──containers()──▶ Container ──rows(sample)──▶ values
+                                                       │
+                              detectors (normalise → find → validate → mask)
+                                                       │
+                                            FieldAccumulator (counts only)
+                                                       │
+                                     classify: rule table → Detection | none
+                                                       │
+                                ScanReport ──▶ text / json / html / pdf / inventory
+```
+
+### 5.3 Source interface
+
+```python
+class Source(Protocol):            # a context manager; closes connections
+    kind: SourceKind               # files | sqlite | postgres | mysql | s3
+    location: str                  # display-safe: relative path, masked DSN, s3://b/prefix
+    def containers(self) -> Iterator[Container | Skipped]: ...
+
+class Container(Protocol):
+    name: str                      # "musteriler.xlsx › Sayfa1", "public.customers"
+    fields: tuple[str, ...]
+    row_estimate: int | None       # exact for small files, statistics for databases
+    def rows(self, sample_size: int) -> Iterator[Sequence[str | None]]: ...
+```
+
+`rows()` yields an already sampled, bounded stream of string cells. Every source turns
+its native types into text the same way (integral floats without ".0", `None` for
+NULL), so detectors never see source-specific types.
+
+Sampling is **deterministic**: the same data gives the same sample (fixed seed derived
+from the container name; PostgreSQL `TABLESAMPLE … REPEATABLE`). Phase 3's scan
+comparison depends on it.
+
+### 5.4 Library API
+
+`kunye.scan(sources: Sequence[str | Path], options: ScanOptions) -> ScanReport` is
+synchronous and has no global state. The CLI and the future kale adapter are thin layers
+over it.
+
+## 6. Detectors
+
+### 6.1 Contract
+
+Each detector is a module of pure functions plus a frozen `Detector` record:
+
+```python
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    start: int          # span in the original text (for the context window)
+    end: int
+    value: str          # normalised candidate
+
+@dataclass(frozen=True, slots=True)
+class Detector:
+    id: DataType                     # "tckn" | "iban" | "phone" | "email" | "plate" | "card"
+    category: VerbisCategory         # §11
+    strength: Strength               # CHECKSUM or STRUCTURE
+    find: Callable[[str], Iterator[Candidate]]     # normalise + candidates
+    validate: Callable[[str], Validity]            # VALID | INVALID | PLACEHOLDER
+    mask: Callable[[str], str]
+    name_hints: Hints                # §7.2
+    context_words: frozenset[str]
+```
+
+Order inside every detector: **normalise → find candidates → validate**. `fullmatch`
+(the whole cell is one value) and `search` (values inside free text) share the same
+normalisation and validation.
+
+Shared normalisation: Unicode NFKC (full-width digits become ASCII), every dash variant
+to "-", NBSP and other spaces to " ". All patterns use `[0-9]`, never `\d`, which in
+Python also matches Arabic-Indic and other Unicode digits.
+
+`PLACEHOLDER` means "valid by the algorithm but obviously fake" (repeated digits,
+reserved e-mail domains). Placeholders are counted separately and never count as
+matches. The rule is generic so that the test suite never needs a literal valid number.
+
+### 6.2 Rules per type
+
+| Type | Candidate | Validation | Placeholder | Strength | Chance pass* |
+|---|---|---|---|---|---|
+| **TCKN / YKN** | 11 ASCII digits, not adjacent to other digits | d1 ≠ 0; d10 = ((d1+d3+d5+d7+d9)·7 − (d2+d4+d6+d8)) mod 10; d11 = (d1+…+d10) mod 10. Prefix `99` is a YKN (same algorithm), counted as a variant. | first nine digits use ≤ 2 distinct digits | CHECKSUM | ≈ 1 % |
+| **IBAN (TR)** | `TR` (any case) + 24 digits, spaces allowed between groups; exactly 26 characters once spaces are removed | layout TR kk BBBBB 0 C×16 (5-digit bank code, reserve digit `0`); ISO 13616 mod-97 = 1 | account part uses ≤ 2 distinct digits | CHECKSUM | ≈ 0.1 % |
+| **Phone** | optional `+90` / `0090` / `90`, or trunk `0`; 10-digit national number; separators space, `-`, `.`, parentheses around the area code | first three digits are a geographic area code (2xx–4xx) or a mobile prefix (5xx) from BTK's national numbering plan; 8xx/9xx service numbers (0800, 0850, 0900) are businesses, counted as `service_numbers`, not matches | ≤ 2 distinct digits in the subscriber part | STRUCTURE | high, depends on prefix |
+| **E-mail** | pragmatic pattern: local part `[A-Za-z0-9._%+-]{1,64}`, `@`, LDH labels, alphabetic or `xn--` TLD, ≤ 254 chars | no leading/trailing/double dots; labels do not start or end with `-` | RFC 2606/6761 names: `example.com/.net/.org`, `.test`, `.example`, `.invalid`, `.localhost` | STRUCTURE | ≈ 0 |
+| **Plate** | after uppercasing (`ı`/`i` → `I`) and removing spaces/dashes, optional leading `TR` dropped | plate's `TR_PLATE_RE`: city code 01–81 + `A 1234(5)` / `AB 123(4)` / `ABC 12(3)` | – | STRUCTURE | high for codes like SKUs |
+| **Card** | 13–19 digits, contiguous or in groups split by single spaces/dashes | Luhn, **and** issuer prefix + length from a table: Visa 4 (13/16/19), Mastercard 51–55 and 2221–2720 (16), Amex 34/37 (15), Troy 9792 (16), Discover, JCB, Diners, UnionPay | account part uses ≤ 2 distinct digits | CHECKSUM | ≈ 3 % of random 16-digit numbers |
+
+\* share of random candidates of the right shape that pass validation; what the field
+rules (§7) must overcome.
+
+Notes:
+
+- **Plate, from the `plate` project.** Künye reuses the city-code/letter/digit grammar
+  of `TR_PLATE_RE` and the `TR` prefix drop from `fix_turkish`, but **not** its
+  letter→digit OCR corrections (O→0, S→5…): Künye reads typed text, and "repairing" it
+  would turn non-plates into plates. Whether Q, W and X occur on Turkish plates is
+  checked against the traffic regulation in phase 0; until then `[A-Z]` as in `plate`.
+- **Card issuer table.** IMEIs (15 digits, Luhn-valid, usually starting `35`) and SIM
+  ICCIDs (`89…`, Luhn-valid) fail the prefix/length check, which is why it exists. The
+  ranges are checked against the schemes' public documentation in phase 0.
+- **Phone prefix lists** are copied from BTK's numbering plan in phase 0, with the source
+  and date in the module docstring.
+- Card numbers stored as numbers in Excel are already corrupted (15 significant
+  digits); the report cannot fix that and does not try.
+
+### 6.3 Masking
+
+At most **four characters of a value are ever shown**, and only distinct values are
+sampled (≤ 3 per field). `--no-samples` removes samples from every output.
+
+| Type | Example of the masked form | Shown |
+|---|---|---|
+| TCKN / YKN | `12*******90` | first 2, last 2 (`99` reveals a YKN) |
+| IBAN | `TR** **** **** **** **** **90` | country, last 2 |
+| Phone | `+90 5** *** ** 67` | first digit of the national number, last 2 |
+| E-mail | `a***@***.com` | first character, plus the top-level domain (not counted: it identifies no one) |
+| Plate | `34 *****` | city code |
+| Card | `**** **** **** 1234` | last 4 (stricter than PCI DSS's first-6/last-4) |
+
+The brief suggested `123******90` for TCKN; this design shows one digit fewer because the
+last two digits are check digits derived from the first nine, so every visible digit
+narrows the hidden part.
+
+## 7. Classification
+
+### 7.1 Per-field statistics
+
+For every (field, detector) pair the accumulator collects, over the sampled values:
+
+- `non_empty`: values that are not empty, whitespace or a null marker (`NULL`, `null`,
+  `-`, `N/A`)
+- `candidates`: values that are one candidate as a whole (structured view)
+- `valid`, `placeholders`, and for phones `formatted` (has a `+90`/`0` prefix or
+  separators) and `service_numbers`
+- `distinct_valid`: size of a set of 8-byte BLAKE2b digests keyed with a random per-run
+  key, capped at the sample size. Digests stay in memory and are discarded with the
+  accumulator: an unkeyed hash of a TCKN could be brute-forced (the space is ~10⁹).
+- free-text view: per candidate found inside the value, whether a context word or a
+  contrary word occurs within ±40 characters (§7.4)
+- `avg_length` and `whitespace_share`, to pick the field's mode at the end
+
+Derived: **validity** `v = valid / candidates`, **ratio** `r = valid / non_empty`,
+**diversity** `d = distinct_valid / valid`.
+
+### 7.2 Field-name hints
+
+The name is case-folded, Turkish letters are folded (ç→c, ğ→g, ı/İ→i, ö→o, ş→s, ü→u) and
+split on non-alphanumerics, camelCase and letter/digit boundaries: `TCKimlikNo` →
+`tc kimlik no`. A hint matches as a whole token, or as a substring of the joined name
+when it has at least 5 letters (`tckimlikno`, `musteritelefon`).
+
+| Type | Positive hints (Turkish and English) |
+|---|---|
+| tckn | tc, tckn, tcno, tc kimlik, kimlik no, kimlik, vatandaslik no, ykn, yabanci kimlik, national id, citizen id, identity number, id number |
+| iban | iban, bank account, account number, hesap no |
+| phone | telefon, tel, gsm, cep, cep tel, faks, fax, phone, mobile, msisdn |
+| email | eposta, e posta, email, e mail, mail |
+| plate | plaka, arac plaka, plate, license plate, licence plate, vehicle plate |
+| card | kart no, kredi karti, kk no, card number, cc number, pan |
+
+**Contrary hints** (any type): siparis, order, fatura, invoice, ref, referans, takip,
+tracking, kargo, barkod, barcode, sku, stok, urun, product, seri, serial, imei, iccid,
+hash, uuid, guid, token.
+
+**Free-text hints** (mode): not, notlar, aciklama, yorum, mesaj, icerik, metin, comment,
+description, note, notes, remarks, body, text.
+
+### 7.3 Rules for structured fields
+
+A field is **free text** if its name has a free-text hint; or if at least 30 % of its
+values contain whitespace *and* their average length is ≥ 30 characters; or if at least
+30 % of its values *contain* a candidate without *being* one (a short `iletisim` cell
+holding "0532 … / ali@…"). Otherwise it is **structured** and the table below applies.
+A field is judged by one rule set only: applying the free-text rules to an
+order-number column would turn its 1 % chance passes into detections. Thresholds are named constants in
+`classify.py`; the values are the initial proposal, fixed in phase 1 by the benchmark
+(§7.5) and changed only together with this document.
+
+| Constant | Initial value |
+|---|---|
+| `MIN_VALID` (evidence needed above "low") | 5 |
+| `HIGH_VALIDITY` | 0.90 |
+| `MEDIUM_VALIDITY` | 0.50 |
+| `MIN_RATIO` (for "high") | 0.50 |
+| `LOW_DIVERSITY` | 0.20 |
+| `CONTEXT_WINDOW` (free text) | 40 characters |
+| `TEXT_MIN_CONFIRMED` | 3 |
+
+**Checksum types (TCKN, IBAN, card)**
+
+- **high**: `v ≥ 0.90`, `r ≥ 0.50`, `valid ≥ 5`. A checksum is strong evidence on its
+  own: with a chance pass rate of 1 %, five valid values out of five candidates by
+  chance has a probability of 10⁻¹⁰.
+- **medium**: `v ≥ 0.50` and `valid ≥ 5`; or a positive name hint with `v ≥ 0.30` and
+  `valid ≥ 1`.
+- **low**: a positive name hint whose values do not validate (empty, encrypted, hashed
+  or masked: worth a look, and the report says so); or `valid ≥ 3` and `v ≥ 10 ×` the
+  chance pass rate (a mixed column).
+
+**E-mail**: **high** `v ≥ 0.90`, `r ≥ 0.50`, `valid ≥ 5`; **medium** `r ≥ 0.20`,
+`valid ≥ 5`; **low** name hint, or `valid ≥ 1`.
+
+**Phone**: **high** `v ≥ 0.90`, `r ≥ 0.50`, `valid ≥ 5` and (positive hint or
+`formatted ≥ 50 %`); **medium** `v ≥ 0.80`, `r ≥ 0.50`, `valid ≥ 5` (bare 10-digit
+numbers without a hint); **low** name hint.
+
+**Plate**: **high** positive hint, `v ≥ 0.80`, `r ≥ 0.50`; **medium** `v ≥ 0.90`,
+`r ≥ 0.50`, `valid ≥ 5`, `d ≥ 0.50` (no hint: product codes can look like plates);
+**low** name hint.
+
+**Adjustments**, applied after the table:
+
+- Contrary name hint: down one level (never below low).
+- No positive hint and `d < 0.20` with `valid ≥ 20`: down one level ("the same few
+  values repeat: test or default data?").
+- A field may carry several detections (e.g. `iletisim` holding phones and e-mails);
+  each detection that reaches low or above is reported.
+
+Why the order-number column stays quiet: a million random 11-digit numbers give
+`v ≈ 0.01`, far below every threshold, so the field gets no detection however many
+absolute matches it has.
+
+### 7.4 Rules for free-text fields
+
+Each candidate inside a value is judged with its surroundings (±40 characters, same
+cell, folded like names):
+
+- **confirmed**: valid and a context word of its type nearby, or a valid e-mail.
+- **probable**: valid TCKN/IBAN/card without context; a formatted phone without context.
+- **ignored**: plates and bare phone numbers without context; anything with a contrary
+  word nearby (sipariş, fatura, order, ref, takip, kargo, barkod, seri no, imei)
+  unless a context word is also present.
+
+Context words: tckn: tc, t.c., tckn, kimlik, vatandaşlık, ykn · iban: iban, hesap, banka,
+havale, eft · phone: tel, telefon, gsm, cep, numara, whatsapp, faks · plate: plaka, araç,
+araba, otopark · card: kart, kredi kartı, visa, mastercard, troy.
+
+Field confidence: **high** `confirmed ≥ 3`; **medium** `confirmed ≥ 1`, or `probable ≥ 3`
+with at least half of that type's candidates in the field valid (a notes field full of
+random order numbers has 1 % valid candidates and stays below it); **low**
+`probable ≥ 1`. The counts (`confirmed`, `probable`, `ignored`) go into the detection's
+`stats`.
+
+### 7.5 Measuring it: the benchmark
+
+`kunye.synthetic` generates, from a fixed seed, a labelled set of columns:
+
+- **Positives**: each of the 6 types × 3 naming regimes (positive hint, neutral name
+  like `alan_7`, contrary name like `ref`) × 3 noise levels (clean; 15 % empty + 10 %
+  malformed; 40 % empty + 20 % malformed) × 2 sizes (20 and 1 000 rows) = 108 columns.
+  Malformed values are near misses: one digit changed, wrong length, broken separators.
+- **Decoys** (~60 columns): random 11-digit order numbers (also under the name `tc_no`),
+  `TR` + 24 random digits, random 16-digit tracking numbers, random 10-digit numbers
+  starting with 5, product codes, Luhn-valid IMEIs and ICCIDs, epoch milliseconds,
+  UUIDs, amounts, postal codes, e-mail placeholders on reserved domains, repeated test
+  values.
+- **Free text**: notes with embedded PII with and without context words, and notes with
+  order and tracking numbers.
+
+Ground truth: a column is positive for type T when at least half of its non-empty values
+are valid T. A prediction is positive when the detection is **medium or high**. A
+name-only decoy such as `tc_no` full of order numbers is expected to come out **low**,
+which counts as negative.
+
+**Targets** (field level, the test fails below them):
+
+| Metric | Target |
+|---|---|
+| Precision, medium + high, all types | ≥ 0.95 |
+| Recall, medium + high, all types | ≥ 0.90 |
+| Recall per type | ≥ 0.80 |
+| High-confidence detections on decoys | 0 |
+| Free text: precision of confirmed candidates | ≥ 0.95 |
+
+The test prints a per-type precision/recall table (numbers only). Phase 1 runs the
+benchmark, sets the final thresholds, and records both the thresholds and the measured
+scores in this section.
+
+## 8. Threat model
+
+### 8.1 Assets
+
+1. The personal data being scanned.
+2. Database and cloud credentials.
+3. The report itself: it is a map of where personal data lives.
+
+### 8.2 Threats and controls
+
+| # | Threat | Control |
+|---|---|---|
+| T1 | Raw values reach an output: report, log, stderr, exception text, traceback, CI log | Reports hold only locations, counts, ratios, confidence, reason codes and masked samples. Reasons are codes with numeric parameters, rendered through the catalog. Exceptions become error *codes*; their messages are never printed, because parser messages quote input (`invalid literal for int(): '…'`). `KUNYE_DEBUG=1` prints the frame list without messages or locals. **Canary test**: scan synthetic data in every format and assert that no generated value (raw or digits-only) appears in any output, `stderr` or captured logs. |
+| T2 | Copies on disk | No cache and no temp files: files are streamed, S3 objects are read into bounded memory. Hypothesis runs with `database=None`. Python cannot wipe strings, so "not kept longer than needed" means streaming and dropping references; documented as a limitation. |
+| T3 | Hashes in outputs reversed by brute force | No value hashes in any output. Distinct counts use per-run keyed digests that stay in memory (§7.1). |
+| T4 | Hostile or broken files: zip bombs, XML entity bombs, huge cells, deep JSON, endless lines | `Limits` (§8.3) on size, rows, cells, members and depth. XLSX/DOCX: the zip central directory is checked before parsing (member count, total and per-member uncompressed size, compression ratio); CPython's `ZipExtFile` never returns more than a member's declared size, so the check bounds what the parser can receive. `defusedxml` is installed with the `xlsx` extra (openpyxl uses it when present; verified in phase 1). JSON depth is capped and `RecursionError` is caught. `csv.field_size_limit` is set from the limits. |
+| T5 | Path tricks: symlinks, Windows junctions, FIFOs and devices | Symlinks and junctions are not followed (`os.walk(followlinks=False)`, `lstat`; junctions via the reparse-point attribute on 3.11, `os.path.isjunction` on 3.12+). Only regular files are opened: a FIFO would block forever. |
+| T6 | Terminal and document injection through names (file names, column names, sheet names are attacker-controlled) | Control characters and bidi overrides (U+202A–202E, U+2066–2069) are replaced in every rendering. HTML is autoescaped. In the inventory CSV, cells starting with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (CSV formula injection). |
+| T7 | Harm to a production database: writes, locks, load | Read-only transaction; statement and lock timeouts; sampling instead of full reads; values cut to 10 000 characters in SQL; tables and columns quoted as identifiers; at most `max_tables`. The README recommends a dedicated read-only user. |
+| T8 | Credential exposure | Credentials come from environment variables only (`--db-env NAME`). A DSN given as a positional argument is refused with a hint, because it would stay in shell history. Every displayed DSN has its password replaced by `***`; driver errors are reduced to codes. |
+| T9 | Unexpected network traffic | No network code outside `postgres`, `mysql` and `s3`. Tests block sockets (pytest-socket); only the database integration tests may reach `localhost`. S3 tests use moto, never AWS. |
+| T10 | Report left readable by others | On POSIX the report is created with mode `0600`; on Windows it inherits the folder's ACL (documented). Every report starts with a line saying it is confidential. |
+| T11 | Real personal data committed to the repo | Test data is generated at run time; `samples/` is produced by a script and ignored by git; a repo-hygiene test runs the detectors over every tracked text file and fails on a valid TCKN, IBAN or card number. |
+
+Out of scope: a malicious operator of the tool; memory inspection on the scanning
+machine; data the user exports from the tool and shares on purpose.
+
+### 8.3 Limits (defaults)
+
+`Limits` is a frozen dataclass, like malware-static-analyzer's. When a limit stops work,
+the item is skipped or marked `truncated` in the report, with the limit's name.
+
+| Limit | Default |
+|---|---|
+| `max_file_bytes` (CSV, TXT, JSON) | 200 MB |
+| `max_zip_bytes` (XLSX/DOCX on disk) | 50 MB |
+| `max_zip_members` / `max_zip_uncompressed` / `max_zip_ratio` | 10 000 / 500 MB / 100 : 1 (for members > 1 MB) |
+| `max_files` per scan / `max_depth` | 100 000 / 64 |
+| `max_rows_read` per container | 1 000 000 |
+| `max_fields` per container | 1 000 |
+| `max_cell_chars` | 10 000 |
+| `max_json_depth` | 64 |
+| `sample_size` (`--sample-size`) | 1 000 rows per container (1–100 000) |
+| DB: `statement_timeout` / `lock_timeout` / `connect_timeout` / `max_tables` | 30 s / 2 s / 10 s / 1 000 |
+| S3: `max_objects` | 10 000 (object size uses the file limits) |
+
+## 9. Output
+
+### 9.1 Report model (`format_version` "1")
+
+```
+ScanReport
+  format_version   "1"
+  tool             {name: "kunye", version}
+  started_at, finished_at        ISO 8601, UTC
+  settings         {sample_size, samples_included, limits}
+  summary          {sources, containers, fields_scanned,
+                    detections: {high, medium, low}, skipped}
+  sources[]        SourceResult
+
+SourceResult
+  kind             files | sqlite | postgres | mysql | s3
+  location         display-safe string (relative path, masked DSN, s3://bucket/prefix)
+  status           ok | partial | failed
+  error            {code} | null
+  containers[]     ContainerResult
+  skipped[]        {item, code, params}      e.g. {"eski.xls", "unsupported_type", {"ext": ".xls"}}
+
+ContainerResult
+  name             relative path, "file › sheet", "schema.table", S3 key
+  kind             csv | xlsx_sheet | json | jsonl | text | table | ...
+  rows_read, rows_sampled, row_estimate, truncated
+  fields_scanned
+  fields[]         FieldResult (only fields with a detection)
+
+FieldResult
+  name             column, JSON path ("$.customers[].phone") or "(text)"
+  mode             structured | free_text
+  non_empty
+  detections[]     Detection
+
+Detection
+  data_type        tckn | iban | phone | email | plate | card
+  category         kimlik | iletisim | finans          (§11)
+  special          false                               (phase 4 adds special categories)
+  confidence       high | medium | low
+  reasons[]        {code, params}          rendered through the catalog
+  stats            {candidates, valid, placeholders, ratio, validity, distinct_ratio, ...}
+  estimated_records   exact when the container fit in the sample, else ratio × row_estimate
+  samples[]        masked; empty with --no-samples
+```
+
+JSON keys and enum values are English ASCII identifiers; display text comes from the
+catalog. `schemas/report.v1.json` describes this shape and every JSON report produced in
+the tests is validated against it. A breaking change bumps `format_version`.
+
+### 9.2 Formats
+
+| Format | Phase | Notes |
+|---|---|---|
+| `text` | 1 | Default; stdout unless `--output`. |
+| `json` | 1 | The model above. |
+| `html` | 3 | Self-contained page, autoescaped templates (`html` extra: jinja2). |
+| `pdf` | 3 | fpdf2 with bundled DejaVu fonts for ğ, ş, ı, İ (`pdf` extra), as in kalkan. |
+| `csv` | 3 | VERBİS-oriented inventory (§11.2): `;` separator, UTF-8 BOM, integers only, so Turkish Excel opens it directly (the `PlateLog` convention). |
+| `xlsx` | 3 | The same inventory as a workbook (`xlsx` extra). |
+
+Text report sketch (values are placeholders):
+
+```
+Künye kişisel veri envanteri · 13.12.2026 14:05
+Bu rapor gizlidir: kişisel verinin nerede olduğunu gösterir, ham değer içermez.
+Hukuki tavsiye değildir.
+
+Özet: 2 kaynak, 9 dosya/tablo, 148 alan tarandı. 5 alanda kişisel veri bulundu
+(3 yüksek, 1 orta, 1 düşük güven). 2 dosya atlandı.
+
+YÜKSEK GÜVEN
+  musteriler.xlsx › Müşteriler › "TC Kimlik No"
+    T.C. kimlik numarası · VERBİS kategorisi: Kimlik
+    1.000 örnekten 982'si geçerli (%98) · tahmini 41.230 kayıt
+    Gerekçe: Alan adı kimlik numarasına işaret ediyor. Değerlerin %98'i kontrol
+    hanelerinden geçti.
+    Örnekler: 12*******90, 45*******13
+...
+DÜŞÜK GÜVEN
+  public.siparisler › "tc_no"
+    Alan adı T.C. kimlik numarasına işaret ediyor ama değerler doğrulanmadı
+    (şifreli, maskeli ya da başka bir veri olabilir). Elle kontrol edin.
+
+ATLANANLAR
+  arsiv/eski.xls: desteklenmeyen dosya türü (.xls)
+```
+
+### 9.3 CLI
+
+```
+kunye scan [KAYNAK ...] [--db-env DEĞİŞKEN ...]
+           [--format text|json|html|pdf|csv|xlsx] [--output DOSYA]
+           [--sample-size N] [--no-samples] [--fail-on high|medium|low]
+           [--exclude DESEN ...] [--quiet]
+kunye --version
+```
+
+- `KAYNAK`: a file, a directory (recursive) or `s3://bucket/prefix`. SQLite files are
+  recognised by their header (`SQLite format 3\0`), not their extension.
+- `--db-env NAME` (repeatable): the environment variable holding a
+  `postgresql://…` or `mysql://…` URL.
+- Binary formats (`pdf`, `xlsx`) require `--output`.
+- `--exclude` takes glob patterns; `.git`, `.hg` and `.svn` are always skipped.
+- Progress goes to stderr in Turkish; `--quiet` silences it.
+
+### 9.4 Exit codes (documented in both READMEs)
+
+| Code | Meaning |
+|---|---|
+| 0 | Scan finished; nothing at or above `--fail-on` (or no `--fail-on`). |
+| 1 | `--fail-on` threshold reached. |
+| 2 | Usage or configuration error (bad option, missing environment variable, refused positional DSN, missing extra for a format). |
+| 3 | At least one source could not be read at all (connection failed, path missing). Files skipped inside a source do not count. |
+| 130 | Interrupted (Ctrl+C). |
+
+If several apply, 2 takes precedence over 3, and 3 over 1; the report still lists
+everything. `kunye scan` with neither a source nor `--db-env` is a usage error (2).
+
+### 9.5 Fit with kale (`data.discover`, phase 4)
+
+kale's contract (`kale.core.models`): a module returns findings with a dotted `rule_id`,
+a `Severity`, text, `evidence: dict[str, JsonValue]` and optional observables. The
+mapping, done by an adapter in the kale repository:
+
+- one kale `Finding` per `Detection`, `rule_id = "data.discover.<data_type>"` (matches
+  kale's rule-id pattern);
+- `evidence` = container, field, confidence, stats, masked samples: all JSON-safe;
+- **no observables**: kale would pass an `Observable(kind=EMAIL, …)` on to other modules,
+  and that would be a raw value;
+- severity proposal: special category + high → HIGH, high → MEDIUM, medium → LOW,
+  low → INFO.
+
+Two things are kale-side changes, decided in phase 4: kale's `Kind` has no value for a
+database or bucket target (files work today through `Kind.FILE`), and its `Category`
+enum has nothing for privacy/compliance. kale requires Python ≥ 3.12; Künye's 3.11
+floor does not conflict because the adapter lives in kale.
+
+## 10. Engineering
+
+### 10.1 Packaging
+
+- `pyproject.toml`, setuptools ≥ 77, `src/` layout, version from `kunye.__version__`,
+  `requires-python = ">=3.11"`, MIT, console script `kunye = "kunye.cli:main"`,
+  `py.typed`.
+- Core: no dependencies. Extras: `xlsx` (openpyxl, defusedxml), `postgres`
+  (`psycopg[binary]` 3), `mysql` (PyMySQL: pure Python, no compiler on Windows), `s3`
+  (boto3), `html` (jinja2), `pdf` (fpdf2), `all`. `dev` adds pytest, pytest-cov,
+  hypothesis, pytest-socket, jsonschema, moto, ruff, mypy and the type stubs.
+- A missing extra is a clean exit-2 error naming the `pip install "kunye[…]"` command.
+
+### 10.2 Quality gate (before every commit)
+
+```
+ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=90
+```
+
+- ruff: kalkan's rule set (`E F W I UP B SIM RUF S`), line length 100, target py311,
+  RUF001–003 ignored for Turkish text.
+- mypy: `strict = true` over `src`, `tests`, `scripts`.
+- pytest: `filterwarnings = ["error::ResourceWarning"]`, `--disable-socket` by default,
+  branch coverage ≥ 90 %.
+- Hypothesis property tests, at least: generated valid numbers validate; every
+  single-digit substitution of a valid TCKN, IBAN or card number fails validation (a
+  property of all three algorithms); masks never show more than four characters of the
+  value; normalisation is idempotent; detectors never raise on arbitrary text.
+
+### 10.3 CI (GitHub Actions)
+
+- `permissions: contents: read`; triggers: pull requests and pushes to `main`.
+- `lint` job (Ubuntu, 3.14): format check, lint, mypy.
+- `test` matrix: `ubuntu-latest` and `windows-latest` × Python 3.11, 3.12, 3.13, 3.14.
+  `defaults.run.shell: bash` on every job, so a multi-line `run` fails on its first
+  failing command on Windows too.
+- Phase 2 adds `test-db` with `postgres:17` and `mysql:8.4` service containers.
+- Smoke test: `kunye --version` and a scan of generated samples.
+
+### 10.4 Repository hygiene
+
+- `.gitignore`: virtualenvs, caches, `.hypothesis/`, coverage, build output,
+  `samples/`, generated reports, `*.db`.
+- Local working notes and tool settings are excluded through `.git/info/exclude`, so no
+  tracked file names them.
+- Test data comes from `kunye.synthetic` at run time with fixed seeds;
+  `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL, TXT
+  and SQLite samples plus an `expected.json` manifest of what each field holds.
+- No valid identity number, IBAN or card number is written into a tracked file, even in
+  tests; the repo-hygiene test (T11) enforces it. Invalid near-misses are fine.
+- Commits are small and carry only the author's name.
+
+### 10.5 i18n
+
+Messages are looked up by stable keys (`reason.name_hint`, `skip.unsupported_type`,
+`cli.help.sample_size`, …) in `locale/tr.json`, the single place for Turkish text.
+Parameters are named (`{field}`, `{ratio}`); plural forms use `{"one": …, "other": …}`
+as in kalkan. A test checks that every key used in the code exists in the catalog and
+that each entry's placeholders match the call. Unlike kalkan, where Turkish source
+strings are spread through the code and only translations live in a catalog, all
+Turkish text lives in the catalog: adding English is then adding `en.json`. argparse's
+own built-in strings ("usage:", "error:") are routed through the catalog as well.
+
+## 11. KVKK and VERBİS mapping
+
+### 11.1 Categories
+
+| Data type | "Kişisel Veri" label | VERBİS category | Basis |
+|---|---|---|---|
+| tckn | T.C. Kimlik Numarası (YKN dahil) | Kimlik | Envanter Rehberi sample inventory: "Kimlik / T.C. Kimlik Numarası" |
+| phone | Telefon Numarası | İletişim | Envanter Rehberi: "İletişim / Telefon Numarası" |
+| email | E-Posta Adresi | İletişim | Envanter Rehberi: "İletişim / E-Posta" |
+| iban | IBAN | Finans | Envanter Rehberi: "Finans / Banka IBAN Bilgisi" |
+| card | Kredi Kartı Numarası | Finans | *Inference*: the sources do not list card numbers; same kind of financial account data as IBAN. |
+| plate | Araç Plakası | Kimlik | *Inference*: Sorularla VERBİS (answer 18) puts name, phone, TCKN and plate under "kimlik kategorisi" and "iletişim kategorisi" without saying which is which; a plate identifies, it is not a way of contacting someone. |
+
+The two inferences are marked as such in the code; the inventory column is editable.
+
+The complete category list, as the Authority's breach-notification form (item 12)
+prints it, used for validation of category names and for phase 4's special-category
+hints:
+
+- **Kişisel veri:** Kimlik, İletişim, Lokasyon, Özlük, Hukuki İşlem, Müşteri İşlem,
+  Fiziksel Mekan Güvenliği, İşlem Güvenliği, Risk Yönetimi, Finans, Mesleki Deneyim,
+  Pazarlama, Görsel ve İşitsel Kayıtlar, Diğer.
+- **Özel nitelikli kişisel veri:** Irk ve Etnik Köken, Siyasi Düşünce, Felsefi İnanç,
+  Din, Mezhep ve Diğer İnançlar, Kılık ve Kıyafet, Dernek Üyeliği, Vakıf Üyeliği,
+  Sendika Üyeliği, Sağlık Bilgileri, Cinsel Hayat, Ceza Mahkumiyeti ve Güvenlik
+  Tedbirleri, Biyometrik Veri, Genetik Veri.
+
+VERBİS's own selection screens are behind a login. Sorularla VERBİS (answer 69) confirms
+that the categories are headings set by the Board and that a missing one can be added
+under "Diğer Bilgiler".
+
+### 11.2 Inventory export columns
+
+The column set of the Authority's sample inventory, in its order, then Künye's
+technical columns:
+
+| Column | Filled by |
+|---|---|
+| Departman, Faaliyet | user (empty) |
+| Veri Kategorisi | Künye |
+| Kişisel Veri | Künye (label from §11.1) |
+| Özel Nitelikli Kişisel Veri | Künye ("Hayır" until phase 4) |
+| İşleme Amacı, Veri Konusu Kişi Grubu, Hukuki Sebebi, Saklama Süresi, Alıcı / Alıcı Grupları, Yabancı Ülkelere Aktarılan Veriler, İdari Tedbirler, Teknik Tedbirler | user (empty) |
+| Kaynak, Dosya/Tablo, Alan, Tahmini Kayıt Sayısı, Güven, Tarama Tarihi | Künye |
+
+By default the inventory lists medium- and high-confidence detections; low ones stay in
+the full report.
+
+### 11.3 References (retrieved 2026-12-13)
+
+- KVKK, *Kişisel Veri İşleme Envanteri Hazırlama Rehberi*, KVKK Yayınları No: 61, Mart
+  2025, sample inventory on printed pages 33–34:
+  https://www.kvkk.gov.tr/SharedFolderServer/CMSFiles/14a17049-71da-4417-a07b-961f75a0070e.PDF
+- KVKK, *Sorularla VERBİS*, KVKK Yayınları No: 111, Ekim 2025, answers 17–18 (pp. 32–33)
+  and 69 (p. 55): https://verbis.kvkk.gov.tr/sharedFolder/sorularla-verbis.pdf
+- KVKK, *Kişisel Veri İhlali Bildirimi* form, item 12:
+  https://www.kvkk.gov.tr/SharedFolderServer/CMSFiles/8217d07e-5af7-43f0-ad02-a48cb1e23cd7.pdf
+
+## 12. Data sources in detail
+
+### 12.1 Files (phase 1)
+
+- Directory walk: no symlinks or junctions, regular files only, `--exclude` globs,
+  `max_files` and `max_depth`. Unsupported files are listed as skipped; past 50 per
+  extension they are summarised as a count.
+- Type by extension, confirmed by content where it matters (XLSX is a zip with
+  `[Content_Types].xml`; `.xls` is reported as unsupported).
+- **CSV/TSV**: delimiter sniffed among `,` `;` tab `|`; encoding UTF-8 (with or without
+  BOM), falling back to CP1254, the encoding of files exported by Turkish Windows/Excel.
+  A first row that looks like data gives generic names (`Sütun 1`, …).
+- **XLSX**: openpyxl `read_only=True, data_only=True` (cached values, no formula
+  evaluation); one container per sheet; header = first non-empty row.
+- **JSON / JSONL**: a top-level array of objects or one object per line gives rows;
+  nested keys flatten to paths with array indices collapsed (`$.orders[].phone`);
+  arrays of scalars give one value per element.
+- **TXT** (and `.log`): one container, one free-text field, rows are lines.
+- Sampling: a cheap first pass counts rows (bounded by the size limit); the second pass
+  takes every k-th row from a seeded offset. Containers no larger than the sample are
+  read whole, and their counts are exact.
+
+### 12.2 Databases (phase 2)
+
+- **SQLite**: `file:…?mode=ro` URI, `PRAGMA query_only = ON`, a progress handler that
+  aborts at the deadline; sampling by random rowid ranges.
+- **PostgreSQL** (psycopg 3): `read_only` session, `SET LOCAL statement_timeout`,
+  `lock_timeout`; catalog from `information_schema.columns` outside system schemas;
+  `TABLESAMPLE SYSTEM (p) REPEATABLE (seed)` with `p` from `pg_class.reltuples`, plain
+  `LIMIT` for small tables or missing statistics; `left(col::text, 10000)`;
+  identifiers through `psycopg.sql.Identifier`; row estimate from `reltuples`.
+- **MySQL / MariaDB** (PyMySQL): `START TRANSACTION READ ONLY`; `MAX_EXECUTION_TIME`
+  (MySQL) or `max_statement_time` (MariaDB), chosen from the server version; random
+  primary-key ranges when the key is an integer, otherwise `LIMIT` from the start
+  (flagged in the report as a less representative sample); backtick quoting;
+  `TABLE_ROWS` as the estimate.
+- Binary, spatial and large-object columns are skipped and listed.
+
+### 12.3 S3 (phase 3)
+
+`s3://bucket/prefix` with boto3's default credential chain (environment, shared profile)
+and the user's configured region. Only `ListObjectsV2` and `GetObject`; the README gives
+the minimal read-only IAM policy. Objects go through the same parsers from bounded
+memory buffers. Tests use moto only.
+
+## 13. Phases
+
+Each phase is one branch and one pull request with small, focused commits. Creating the
+GitHub repository, pushing and merging wait for the owner's go-ahead. This document is
+the first commit on `main`; phase 0 branches from it. Versions: `0.1.0.dev0` during
+phase 0, `0.1.0` at the end of phase 1 (first usable release), `0.2.0` and `0.3.0` after
+phases 2 and 3.
+
+**Phase 0: skeleton and detectors** (`phase-0/skeleton`)
+- Repo, `pyproject.toml`, ruff, strict mypy, pytest (+ hypothesis, pytest-socket),
+  CI matrix (Linux + Windows × 3.11–3.14), MIT license, `README.md` + `README.tr.md`
+  (purpose, not-legal-advice notice, planned usage, exit codes).
+- `detectors/` with the six detectors, `hints.py`, masking; `i18n.py` + `tr.json`;
+  `kunye.synthetic` generators for valid values (used by the tests); a minimal CLI
+  (`kunye --version`) for the CI smoke test.
+- Unit tests built from runtime-generated values and invalid near-misses; the property
+  tests of §10.2; repo-hygiene test.
+- Verify and cite: BTK prefix lists, card issuer ranges, plate letter set.
+- Exit: quality gate green locally and on all CI jobs.
+
+**Phase 1: files** (`phase-1/files`)
+- File sources (CSV, XLSX, JSON/JSONL, TXT) with limits and zip-bomb protection;
+  `classify.py`; `models.py` + `schemas/report.v1.json`; text and JSON reports; CLI
+  `kunye scan` with `--format text|json`, `--output`, `--sample-size`, `--no-samples`,
+  `--fail-on`, `--exclude`; `scripts/make_samples.py`.
+- Benchmark (§7.5); canary leak test for text and JSON; hostile-input tests (zip bomb,
+  entity bomb, deep JSON, huge cell, symlink, FIFO on Linux).
+- Exit: the generated samples give exactly the expected findings; benchmark targets
+  met; thresholds and scores written into §7.
+
+**Phase 2: databases** (`phase-2/databases`)
+- SQLite, PostgreSQL, MySQL/MariaDB sources; `--db-env`; DSN masking.
+- Tests prove: a write inside the scan session fails; a slow query hits the timeout and
+  is reported as such; the sample never exceeds `sample_size`; no password appears in
+  any output.
+- CI service containers for PostgreSQL and MySQL.
+
+**Phase 3: reports and S3** (`phase-3/reports-s3`)
+- HTML and PDF reports; inventory CSV and XLSX (§11.2); comparison of two JSON reports
+  (new, gone and changed detections, keyed by source/container/field/type); S3 source
+  with moto tests.
+- Canary test extended to every format; CSV-injection test; manual check that the CSV
+  opens correctly in Turkish Excel.
+
+**Phase 4: integration** (one short design each)
+- kale `data.discover` adapter, in the kale repository (§9.5).
+- Special-category field-name hints (sağlık, din, kan grubu, sendika…) mapped to the
+  özel nitelikli categories of §11.1.
+- DOCX and PDF inputs (DOCX under the same zip guard).
+- Optional API service.
+
+## 14. Calls made in this design
+
+Decisions the brief left open, taken here; each can be overruled:
+
+1. Masks show at most four characters; TCKN shows 2+2 rather than the brief's 3+2 (§6.3).
+2. Zero runtime dependencies in the core; HTML moved to an `html` extra (jinja2); the
+   `xlsx` extra also installs `defusedxml`.
+3. MySQL driver: PyMySQL.
+4. Models: stdlib frozen dataclasses with a JSON Schema, not pydantic.
+5. i18n: stable keys and a single `tr.json`, not kalkan's Turkish-source-string scheme.
+6. Plate → Kimlik and card → Finans are inferences, marked as such (§11.1).
+7. Exit codes as in §9.4, including 3 for an unreadable source.
+8. Record counts are estimated from the sample unless the container fits in it.
+9. The synthetic generator ships inside the package (`kunye.synthetic`) so tests,
+   samples and the benchmark share one implementation.
+10. `plate`'s OCR letter→digit corrections are not used.
+11. Service numbers (0800, 0850, 0900) are not personal data and do not count as phones.
+12. Positional database URLs are refused.
+13. The inventory export lists medium and high confidence by default.
