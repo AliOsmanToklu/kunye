@@ -1,0 +1,41 @@
+from pathlib import Path
+
+from kunye.sources.files._io import detect_encoding, open_text
+
+
+def test_detect_encoding(tmp_path: Path) -> None:
+    bom = tmp_path / "bom.csv"
+    bom.write_bytes(b"\xef\xbb\xbf" + "Ad;Soyad\nşğı\n".encode())
+    assert detect_encoding(bom) == "utf-8-sig"
+
+    cut = tmp_path / "cut.csv"  # a two-byte "ş" split by the 64 KiB boundary
+    cut.write_bytes(b"a" * 65535 + "ş".encode() + b"\n")
+    assert detect_encoding(cut) == "utf-8-sig"
+
+    turkish = tmp_path / "excel.csv"
+    turkish.write_bytes("Müşteri;Şehir\nığ;ş\n".encode("cp1254"))
+    assert detect_encoding(turkish) == "cp1254"
+
+    empty = tmp_path / "empty.csv"
+    empty.write_bytes(b"")
+    assert detect_encoding(empty) == "utf-8-sig"
+
+
+def test_open_text_stops_at_max_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "big.txt"
+    path.write_bytes(b"a" * 10_000)
+    with open_text(path, max_bytes=1000, encoding="utf-8-sig", newline=None) as bounded:
+        assert len(bounded.stream.read()) == 1000
+        assert bounded.truncated
+    with open_text(path, max_bytes=10_000, encoding="utf-8-sig", newline=None) as bounded:
+        assert len(bounded.stream.read()) == 10_000
+        assert not bounded.truncated
+
+
+def test_open_text_replaces_bad_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "bad.txt"
+    path.write_bytes(b"a" * 70_000 + b"\xff" + b"b")
+    with open_text(path, max_bytes=1_000_000, encoding="utf-8-sig", newline=None) as bounded:
+        text = bounded.stream.read()
+    assert "�" in text
+    assert text.endswith("b")

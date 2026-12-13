@@ -41,6 +41,8 @@
   "data_type.plate": "Araç Plakası",
   "data_type.card": "Kredi Kartı Numarası",
 
+  "field.column": "Sütun {n}",
+
   "confidence.high": "yüksek",
   "confidence.medium": "orta",
   "confidence.low": "düşük",
