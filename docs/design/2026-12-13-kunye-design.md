@@ -224,8 +224,10 @@ Notes:
 - **Plate, from the `plate` project.** Künye reuses the city-code/letter/digit grammar
   of `TR_PLATE_RE` and the `TR` prefix drop from `fix_turkish`, but **not** its
   letter→digit OCR corrections (O→0, S→5…): Künye reads typed text, and "repairing" it
-  would turn non-plates into plates. Whether Q, W and X occur on Turkish plates is
-  checked against the traffic regulation in phase 0; until then `[A-Z]` as in `plate`.
+  would turn non-plates into plates. The letter/digit groups match Karayolları Trafik
+  Yönetmeliği art. 55 as amended in the Resmî Gazete of 19.02.2014; the letters
+  themselves come from Emniyet Genel Müdürlüğü lists the regulation does not publish,
+  so `[A-Z]` is kept as in `plate`.
 - **Card issuer table.** IMEIs (15 digits, Luhn-valid, usually starting `35`) and SIM
   ICCIDs (`89…`, Luhn-valid) fail the prefix/length check, which is why it exists. The
   ranges are checked against the schemes' public documentation in phase 0.

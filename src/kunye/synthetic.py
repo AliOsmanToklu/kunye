@@ -144,3 +144,23 @@ def email(rng: random.Random) -> str:
         local = f"{local[:cut]}.{local[cut:]}"
     label = "".join(rng.choice(_LETTERS) for _ in range(rng.randint(6, 10)))
     return f"{local}@{label}.{rng.choice(['com', 'net', 'com.tr', 'org.tr'])}"
+
+
+_UPPER_LETTERS = _LETTERS.upper()
+_PLATE_SHAPES = ((1, 4), (1, 5), (2, 3), (2, 4), (3, 2), (3, 3))  # (letters, digits)
+
+
+def plate(rng: random.Random) -> str:
+    """A well-formed plate: city code 01–81, then one of the six letter/digit groups."""
+    letters, digits = rng.choice(_PLATE_SHAPES)
+    return (
+        f"{rng.randint(1, 81):02d}"
+        + "".join(rng.choice(_UPPER_LETTERS) for _ in range(letters))
+        + _digits(rng, digits)
+    )
+
+
+def format_plate(value: str, sep: str = " ") -> str:
+    """``value`` as city code, letters and digits joined by ``sep`` ("34 ABC 123")."""
+    letters = "".join(char for char in value[2:] if char.isalpha())
+    return sep.join((value[:2], letters, value[2 + len(letters) :]))
