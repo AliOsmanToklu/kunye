@@ -749,6 +749,8 @@ the full report.
 - Directory walk: no symlinks or junctions, regular files only, `--exclude` globs,
   `max_files` and `max_depth`. Unsupported files are listed as skipped; past 50 per
   extension they are summarised as a count.
+  Offline cloud files (OneDrive "files on demand": the OFFLINE and RECALL_ON_* attributes)
+  are skipped with `offline_file`: reading one would start a download, a network side effect.
 - Type by extension, confirmed by content where it matters (XLSX is a zip with
   `[Content_Types].xml`; `.xls` is reported as unsupported).
 - **CSV/TSV**: delimiter sniffed among `,` `;` tab `|`; encoding UTF-8 (with or without
