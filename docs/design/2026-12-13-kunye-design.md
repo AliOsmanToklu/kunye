@@ -229,8 +229,11 @@ Notes:
 - **Card issuer table.** IMEIs (15 digits, Luhn-valid, usually starting `35`) and SIM
   ICCIDs (`89…`, Luhn-valid) fail the prefix/length check, which is why it exists. The
   ranges are checked against the schemes' public documentation in phase 0.
-- **Phone prefix lists** are copied from BTK's numbering plan in phase 0, with the source
-  and date in the module docstring.
+- **Phone prefix lists** (`detectors/_btk.py`): BTK, Ulusal Numaralandırma Planı,
+  https://www.btk.gov.tr/ulusal-numaralandirma-plani: the `CN<code>.xls` files (82
+  geographic area codes), `MN.xls` (Mobil Numaralar) and `SMSH.xls` (Sanal Mobil Şebeke
+  Hizmet Numaraları), report date 12.12.2026, retrieved 2026-12-13; blocks marked
+  "Kullanılıyor" only. Refresh when BTK allocates new blocks.
 - Card numbers stored as numbers in Excel are already corrupted (15 significant
   digits); the report cannot fix that and does not try.
 

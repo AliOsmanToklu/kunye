@@ -9,9 +9,11 @@ git-ignored. Nothing here is cryptographic; that is not its purpose.
 from __future__ import annotations
 
 import random
+from typing import Literal
 
 from kunye.detectors import card as _card
 from kunye.detectors import tckn as _tckn
+from kunye.detectors._btk import GEOGRAPHIC_AREA_CODES, MOBILE_PREFIXES
 from kunye.detectors._text import few_distinct
 
 
@@ -86,3 +88,46 @@ def imei(rng: random.Random) -> str:
 def iccid(rng: random.Random) -> str:
     """A Luhn-valid 19-digit SIM serial (ICCID) starting with 89: a card-shaped decoy."""
     return luhn_complete("89" + _digits(rng, 16))
+
+
+PhoneStyle = Literal["e164_spaced", "e164", "intl00", "trunk_spaced", "trunk", "bare", "parens"]
+
+_MOBILE_3 = sorted(prefix for prefix in MOBILE_PREFIXES if len(prefix) == 3)
+_AREA_CODES = sorted(GEOGRAPHIC_AREA_CODES)
+
+
+def _national(rng: random.Random, prefixes: list[str]) -> str:
+    while True:
+        subscriber = _digits(rng, 7)
+        if not few_distinct(subscriber):
+            return rng.choice(prefixes) + subscriber
+
+
+def mobile(rng: random.Random) -> str:
+    """A 10-digit national mobile number in an allocated block, not a placeholder."""
+    return _national(rng, _MOBILE_3)
+
+
+def landline(rng: random.Random) -> str:
+    """A 10-digit national landline number with a real area code, not a placeholder."""
+    return _national(rng, _AREA_CODES)
+
+
+def format_phone(nsn: str, style: PhoneStyle) -> str:
+    """``nsn`` (10 digits) written the way people write phone numbers."""
+    spaced = f"{nsn[:3]} {nsn[3:6]} {nsn[6:8]} {nsn[8:]}"
+    match style:
+        case "e164_spaced":
+            return f"+90 {spaced}"
+        case "e164":
+            return f"+90{nsn}"
+        case "intl00":
+            return f"0090 {spaced}"
+        case "trunk_spaced":
+            return f"0{spaced}"
+        case "trunk":
+            return f"0{nsn}"
+        case "bare":
+            return nsn
+        case "parens":
+            return f"(0{nsn[:3]}) {nsn[3:6]}-{nsn[6:8]}-{nsn[8:]}"
