@@ -1,4 +1,5 @@
-"""No checksum-valid identity, IBAN or card number may live in the repository.
+"""No checksum-valid identity, IBAN or card number, and no real-looking phone number,
+may live in the repository.
 
 Such a number may belong to a real person (design §8, T11). The check covers every file
 git would commit: tracked files plus new files that are not ignored. Failures name the
@@ -18,11 +19,11 @@ from kunye.detectors._text import normalize
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 2 * 1024 * 1024
-CHECKED = (DataType.TCKN, DataType.IBAN, DataType.CARD)
+CHECKED = (DataType.TCKN, DataType.IBAN, DataType.CARD, DataType.PHONE)
 
 
 def _valid_identifiers(text: str) -> list[tuple[int, str]]:
-    """(line number, data type) of every checksum-valid value in ``text``."""
+    """(line number, data type) of every valid value of a checked type in ``text``."""
     normalized = normalize(text)
     found = []
     for data_type in CHECKED:

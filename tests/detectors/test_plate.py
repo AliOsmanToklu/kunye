@@ -32,14 +32,16 @@ def test_generated_plates_cover_every_shape() -> None:
 
 def test_find_variants(rng: random.Random) -> None:
     value = synthetic.plate(rng)
-    for text in (
-        synthetic.format_plate(value),
-        synthetic.format_plate(value, "-"),
-        synthetic.format_plate(value, ""),
-        "TR " + synthetic.format_plate(value),
-        f"Araç plakası: {synthetic.format_plate(value)}.",
+    for index, text in enumerate(
+        (
+            synthetic.format_plate(value),
+            synthetic.format_plate(value, "-"),
+            synthetic.format_plate(value, ""),
+            "TR " + synthetic.format_plate(value),
+            f"Araç plakası: {synthetic.format_plate(value)}.",
+        )
     ):
-        assert [candidate.value for candidate in plate.find(text)] == [value], text
+        assert [candidate.value for candidate in plate.find(text)] == [value], index
 
 
 def test_find_lowercase_and_dotless_i(rng: random.Random) -> None:

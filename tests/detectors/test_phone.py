@@ -26,15 +26,16 @@ def test_btk_tables() -> None:
 
 
 def test_format_phone_shapes() -> None:
-    sample = "5" + "321234567"  # shape only; validity is not checked here
+    sample = "555" + "1110000"  # a placeholder by construction: not anyone's number
+    assert phone.validate(sample) is Validity.PLACEHOLDER
     assert [synthetic.format_phone(sample, style) for style in STYLES] == [
-        "+90 532 123 45 67",
-        "+905321234567",
-        "0090 532 123 45 67",
-        "0532 123 45 67",
-        "05321234567",
-        "5321234567",
-        "(0532) 123-45-67",
+        "+90 555 111 00 00",
+        "+905551110000",
+        "0090 555 111 00 00",
+        "0555 111 00 00",
+        "05551110000",
+        "5551110000",
+        "(0555) 111-00-00",
     ]
 
 
@@ -43,15 +44,16 @@ def test_find_variants(rng: random.Random, style: synthetic.PhoneStyle) -> None:
     for number in (synthetic.mobile(rng), synthetic.landline(rng)):
         text = synthetic.format_phone(number, style)
         found = list(phone.find(f"Tel: {text}, mesai"))
-        assert [candidate.value for candidate in found] == [number], text
+        assert [candidate.value for candidate in found] == [number], style
         assert found[0].formatted is (style != "bare")
 
 
 def test_find_other_prefix_forms(rng: random.Random) -> None:
     number = synthetic.mobile(rng)
     spaced = f"{number[:3]} {number[3:6]} {number[6:8]} {number[8:]}"
-    for text in (f"+ 90 {spaced}", f"90{number}", f"+90 ({number[:3]}) {number[3:]}"):
-        assert [candidate.value for candidate in phone.find(text)] == [number], text
+    texts = (f"+ 90 {spaced}", f"90{number}", f"+90 ({number[:3]}) {number[3:]}")
+    for index, text in enumerate(texts):
+        assert [candidate.value for candidate in phone.find(text)] == [number], index
     dotted = f"0{number[:3]}.{number[3:6]}.{number[6:8]}.{number[8:]}"
     assert [candidate.value for candidate in phone.find(dotted)] == [number]
 
@@ -109,3 +111,22 @@ def test_detector_metadata() -> None:
     assert detector.chance_pass is None
     assert "gsm" in detector.name_hints
     assert "whatsapp" in detector.context_words
+
+
+def test_ipv4_address_is_not_a_phone(rng: random.Random) -> None:
+    checked = 0
+    for _ in range(500):
+        number = synthetic.landline(rng)
+        groups = (number[:3], number[3:6], number[6:8], number[8:])
+        dotted = ".".join(groups)
+        if all(int(group) <= 255 for group in groups):
+            assert list(phone.find(f"GET / from {dotted} 200")) == []
+            assert [c.value for c in phone.find(f"Tel: 0{dotted}")] == [number]
+            checked += 1
+    assert checked >= 5
+
+
+def test_dotted_mobile_without_prefix_is_found(rng: random.Random) -> None:
+    number = synthetic.mobile(rng)  # 5xx cannot be an IPv4 octet
+    dotted = f"{number[:3]}.{number[3:6]}.{number[6:8]}.{number[8:]}"
+    assert [candidate.value for candidate in phone.find(dotted)] == [number]

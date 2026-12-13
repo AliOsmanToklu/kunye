@@ -56,9 +56,10 @@ def test_find_variants(rng: random.Random) -> None:
     value = synthetic.iban(rng)
     formatted = synthetic.format_iban(value)
     irregular = value[:4] + " " + value[4:15] + " " + value[15:]
-    for text in (value, formatted, formatted.lower(), irregular, f"IBAN: {formatted}."):
+    texts = (value, formatted, formatted.lower(), irregular, f"IBAN: {formatted}.")
+    for index, text in enumerate(texts):
         found = list(iban.find(text))
-        assert [candidate.value for candidate in found] == [value], text
+        assert [candidate.value for candidate in found] == [value], index
         assert text[found[0].start : found[0].end].replace(" ", "").upper() == value
 
 

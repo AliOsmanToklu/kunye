@@ -20,11 +20,38 @@ _SHAPE = re.compile(rf"{_LOCAL}@{_DOMAIN}")
 
 _EXAMPLE_DOMAINS = ("example.com", "example.net", "example.org")
 _RESERVED_TLDS = frozenset({"test", "example", "invalid", "localhost"})
+# "logo@2x.png", "bundle@1.2.js": file names, not addresses. None is a country code.
+_FILE_EXTENSIONS_TEXT = (
+    "png jpg jpeg gif webp svg ico bmp tif tiff heic avif js mjs cjs css scss less json "
+    "xml html htm txt csv log pdf doc docx xls xlsx ppt pptx wav avi mkv webm woff ttf "
+    "otf eot map yml yaml toml ini lock"
+)
+_FILE_EXTENSIONS = frozenset(_FILE_EXTENSIONS_TEXT.split())
+# Generic TLDs a mask may show. Two-letter country codes are always shown; any other
+# last label could be a word that identifies someone, so the mask hides it.
+_COMMON_TLDS_TEXT = (
+    "com net org edu gov mil int info biz name pro mobi app dev online site store shop "
+    "tech xyz cloud email live web"
+)
+_COMMON_TLDS = frozenset(_COMMON_TLDS_TEXT.split())
 _MAX_LENGTH = 254
+_URL_LOOKBACK = 256
+
+
+def _in_url_authority(text: str, start: int) -> bool:
+    """True when ``text[start:]`` sits between "scheme://" and the first "/" after it:
+    the user (and password) part of a URL such as a database connection string."""
+    before = text[max(0, start - _URL_LOOKBACK) : start]
+    # the non-blank run that ends where the candidate starts
+    token = "" if not before or before[-1].isspace() else before.split()[-1]
+    scheme = token.rfind("://")
+    return scheme != -1 and "/" not in token[scheme + 3 :]
 
 
 def find(text: str) -> Iterator[Candidate]:
     for match in _CANDIDATE.finditer(text):
+        if _in_url_authority(text, match.start()):
+            continue
         local, _, domain = match.group().rpartition("@")
         yield Candidate(match.start(), match.end(), f"{local}@{domain.lower()}")
 
@@ -39,6 +66,8 @@ def validate(value: str) -> Validity:
     if any(label.startswith("-") or label.endswith("-") for label in labels):
         return Validity.INVALID
     domain = ".".join(labels)
+    if labels[-1] in _FILE_EXTENSIONS:
+        return Validity.INVALID
     if labels[-1] in _RESERVED_TLDS or any(
         domain == name or domain.endswith("." + name) for name in _EXAMPLE_DOMAINS
     ):
@@ -47,7 +76,9 @@ def validate(value: str) -> Validity:
 
 
 def mask(value: str) -> str:
-    return value[0] + "***@***." + value.rpartition(".")[2]
+    tld = value.rpartition(".")[2]
+    shown = tld if len(tld) == 2 or tld.lower() in _COMMON_TLDS else "***"
+    return value[0] + "***@***." + shown
 
 
 DETECTOR = Detector(

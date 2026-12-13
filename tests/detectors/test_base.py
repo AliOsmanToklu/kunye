@@ -43,3 +43,11 @@ def test_label_comes_from_the_catalog() -> None:
         "plate",
         "card",
     }
+
+
+def test_candidate_repr_does_not_show_the_value() -> None:
+    # A candidate that ends up in a log line or a traceback must not carry the value.
+    value = "x" * 7 + "secretvalue"
+    candidate = Candidate(0, len(value), value)
+    assert "secretvalue" not in repr(candidate)
+    assert candidate.value == value

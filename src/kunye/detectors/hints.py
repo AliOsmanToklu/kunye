@@ -12,6 +12,8 @@ from collections.abc import Iterable
 
 _TURKISH = str.maketrans("çÇğĞıIİöÖşŞüÜ", "ccggiiioossuu")
 _SEPARATORS = re.compile(r"[\W_]+")
+# Single letters joined by dots ("T.C.", "T.C"): one word once the dots go.
+_ABBREVIATION = re.compile(r"(?<![^\W_])[^\W\d_](?:\.[^\W\d_])+(?![^\W_])")
 _MIN_SUBSTRING_LETTERS = 5
 
 
@@ -39,6 +41,7 @@ def _split_case_and_digits(chunk: str) -> list[str]:
 
 def tokens(name: str) -> tuple[str, ...]:
     """The words of a field name, folded."""
+    name = _ABBREVIATION.sub(lambda match: match.group().replace(".", ""), name)
     return tuple(
         fold(part)
         for chunk in _SEPARATORS.split(name)

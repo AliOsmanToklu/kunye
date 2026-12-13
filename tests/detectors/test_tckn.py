@@ -8,6 +8,15 @@ from kunye import synthetic
 from kunye.detectors import Candidate, Validity, tckn
 
 
+def _reference_check_digits(first9: str) -> str:
+    """The published rule, written independently of the code under test:
+    d10 = (7 * (d1 + d3 + d5 + d7 + d9) + 9 * (d2 + d4 + d6 + d8)) mod 10,
+    d11 = (d1 + ... + d10) mod 10."""
+    d = [int(char) for char in first9]
+    tenth = (7 * (d[0] + d[2] + d[4] + d[6] + d[8]) + 9 * (d[1] + d[3] + d[5] + d[7])) % 10
+    return f"{tenth}{(sum(d) + tenth) % 10}"
+
+
 @pytest.fixture
 def rng() -> random.Random:
     return random.Random(1234)
@@ -76,3 +85,9 @@ def test_detector_metadata() -> None:
     assert detector.chance_pass == 0.01
     assert "kimlik no" in detector.name_hints
     assert "vatandaslik" in detector.context_words
+
+
+@given(st.text("0123456789", min_size=9, max_size=9))
+def test_check_digits_match_an_independent_reference(first9: str) -> None:
+    completed = synthetic.complete_tckn(first9)
+    assert completed[9:] == _reference_check_digits(first9)

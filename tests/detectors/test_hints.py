@@ -3,8 +3,8 @@ import random
 import pytest
 
 from kunye import synthetic
+from kunye.detectors import Detector, card, hints, iban, phone, tckn
 from kunye.detectors import email as email_detector
-from kunye.detectors import hints, iban, phone, tckn
 
 
 @pytest.mark.parametrize(
@@ -17,6 +17,10 @@ from kunye.detectors import hints, iban, phone, tckn
         ("MÜŞTERİ_TELEFONU", ("musteri", "telefonu")),
         ("cepTel", ("cep", "tel")),
         ("IBANNo", ("iban", "no")),
+        ("T.C. No", ("tc", "no")),
+        ("T.C.Kimlik", ("tc", "kimlik")),
+        ("musteri.tckn", ("musteri", "tckn")),
+        ("e.posta", ("e", "posta")),
         ("  ", ()),
     ],
 )
@@ -28,7 +32,10 @@ def test_fold_turkish_letters() -> None:
     assert hints.fold("ÇĞIİÖŞÜ çğıiöşü") == "cgiiosu cgiiosu"
 
 
-@pytest.mark.parametrize("name", ["TC Kimlik No", "tckimlikno", "musteri_tckn", "NationalID"])
+@pytest.mark.parametrize(
+    "name",
+    ["TC Kimlik No", "tckimlikno", "musteri_tckn", "NationalID", "T.C. No", "T.C.", "TCKNO"],
+)
 def test_name_matches_tckn_hints(name: str) -> None:
     assert hints.name_matches(name, tckn.DETECTOR.name_hints)
 
@@ -105,3 +112,15 @@ def test_context_near_looks_after_the_value_and_needs_a_left_boundary() -> None:
     assert hints.context_near(text, *_span(text, value), iban.DETECTOR.context_words)
     text = f"otel {value}"
     assert not hints.context_near(text, *_span(text, value), phone.DETECTOR.context_words)
+
+
+@pytest.mark.parametrize(
+    ("name", "detector"),
+    [
+        ("Kart Numarası", card.DETECTOR),
+        ("KartNumarasi", card.DETECTOR),
+        ("Hesap Numarası", iban.DETECTOR),
+    ],
+)
+def test_numarasi_headers_match(name: str, detector: Detector) -> None:
+    assert hints.name_matches(name, detector.name_hints)

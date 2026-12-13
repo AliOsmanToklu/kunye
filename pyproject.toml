@@ -51,7 +51,9 @@ kunye = ["py.typed", "locale/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --disable-socket"
+# --assert=plain: a failing assert must not print a generated value into a (public)
+# CI log; pass --assert=rewrite locally for detailed comparisons while debugging.
+addopts = "-ra --disable-socket --assert=plain"
 filterwarnings = ["error::ResourceWarning"]
 
 [tool.coverage.run]

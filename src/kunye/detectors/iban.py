@@ -48,6 +48,6 @@ DETECTOR = Detector(
     find=find,
     validate=validate,
     mask=mask,
-    name_hints=("iban", "bank account", "account number", "hesap no"),
+    name_hints=("iban", "bank account", "account number", "hesap no", "hesap numara"),
     context_words=("iban", "hesap", "hesab", "banka", "havale", "eft"),
 )

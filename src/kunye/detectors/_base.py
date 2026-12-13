@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from kunye.i18n import t
 from kunye.kvkk import VerbisCategory
@@ -43,8 +43,10 @@ class Validity(enum.StrEnum):
 class Candidate:
     start: int  # span in the normalised text
     end: int
-    value: str  # canonical form: what validate and mask receive
-    formatted: bool = False  # written with the usual separators (phones: "0532 123 45 67")
+    # Canonical form: what validate and mask receive. Left out of repr() so that a
+    # candidate in a log line or a traceback never carries the value.
+    value: str = field(repr=False)
+    formatted: bool = False  # written with the usual separators (phones: "0555 111 00 00")
 
 
 @dataclass(frozen=True, slots=True)

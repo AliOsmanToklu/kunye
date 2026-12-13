@@ -10,6 +10,16 @@ from kunye.detectors import Validity, card
 ISSUER_NAMES = [issuer.name for issuer in card.ISSUERS]
 
 
+def _reference_luhn(digits: str) -> bool:
+    """Luhn written independently of the code under test, with the doubling table."""
+    doubled = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)
+    total = sum(
+        doubled[int(char)] if index % 2 else int(char)
+        for index, char in enumerate(reversed(digits))
+    )
+    return total % 10 == 0
+
+
 @pytest.fixture
 def rng() -> random.Random:
     return random.Random(1234)
@@ -86,8 +96,9 @@ def test_wrong_length_or_non_digits_invalid(rng: random.Random) -> None:
 def test_find_variants(rng: random.Random) -> None:
     value = synthetic.card(rng, "mastercard")
     groups = [value[i : i + 4] for i in range(0, 16, 4)]
-    for text in (value, " ".join(groups), "-".join(groups), f"Kart: {' '.join(groups)} son"):
-        assert [candidate.value for candidate in card.find(text)] == [value], text
+    texts = (value, " ".join(groups), "-".join(groups), f"Kart: {' '.join(groups)} son")
+    for index, text in enumerate(texts):
+        assert [candidate.value for candidate in card.find(text)] == [value], index
     amex = synthetic.card(rng, "amex")
     spaced = f"{amex[:4]} {amex[4:10]} {amex[10:]}"
     assert [candidate.value for candidate in card.find(spaced)] == [amex]
@@ -126,3 +137,33 @@ def test_detector_metadata() -> None:
     assert detector.chance_pass == 0.03
     assert "kredi karti" in detector.name_hints
     assert "troy" in detector.context_words
+
+
+def _grouped(value: str) -> str:
+    return " ".join(value[i : i + 4] for i in range(0, len(value), 4))
+
+
+def test_find_grouped_card_followed_by_expiry_or_cvv(rng: random.Random) -> None:
+    for issuer in ("visa", "mastercard", "troy"):
+        value = synthetic.card(rng, issuer)
+        while len(value) != 16:
+            value = synthetic.card(rng, issuer)
+        # a short number that does not complete a longer valid card
+        cvv = next(f"{n:03d}" for n in range(100, 1000) if not card.luhn_ok(value + f"{n:03d}"))
+        for index, text in enumerate(
+            (
+                f"Kart: {_grouped(value)} 12/27",
+                f"{_grouped(value)} {cvv}",
+                f"{_grouped(value)} 08/26 CVV {cvv}",
+                f"{'-'.join(_grouped(value).split())}-{cvv[:2]}",
+            )
+        ):
+            found = [candidate.value for candidate in card.find(text)]
+            assert found == [value], (issuer, index)
+
+
+@given(st.text("0123456789", min_size=12, max_size=19))
+def test_luhn_matches_an_independent_reference(digits: str) -> None:
+    assert card.luhn_ok(digits) is _reference_luhn(digits)
+    completed = synthetic.luhn_complete(digits[:-1])
+    assert _reference_luhn(completed)

@@ -27,11 +27,22 @@ _CANDIDATE = re.compile(
 )
 _NSN = re.compile(r"[0-9]{10}")
 _NON_DIGIT = re.compile(r"[^0-9]")
+_DOTTED_QUAD = re.compile(r"([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
+
+
+def _is_ipv4(raw: str) -> bool:
+    """True for "aaa.bbb.cc.dd" without a prefix when all four groups are valid IPv4
+    octets (area codes 212-252 fit): log files are full of these addresses. People who
+    dot-separate a phone number write the trunk 0 or +90 in front of it."""
+    match = _DOTTED_QUAD.fullmatch(raw)
+    return match is not None and all(int(octet) <= 255 for octet in match.groups())
 
 
 def find(text: str) -> Iterator[Candidate]:
     for match in _CANDIDATE.finditer(text):
         raw = match.group()
+        if _is_ipv4(raw):
+            continue
         national = _NON_DIGIT.sub("", raw)[-10:]
         yield Candidate(match.start(), match.end(), national, formatted=raw != national)
 

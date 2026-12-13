@@ -62,8 +62,8 @@ ISSUERS: tuple[Issuer, ...] = (
 _CANDIDATE = re.compile(
     r"(?<![0-9])(?:"
     r"[0-9]{13,19}"
-    r"|[0-9]{4}([ -])[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{1,3})?"
-    r"|[0-9]{4}([ -])[0-9]{6}\2[0-9]{5}"
+    r"|[0-9]{4}(?P<sep>[ -])[0-9]{4}(?P=sep)[0-9]{4}(?P=sep)[0-9]{4}(?P<tail>(?P=sep)[0-9]{1,3})?"
+    r"|[0-9]{4}(?P<sep2>[ -])[0-9]{6}(?P=sep2)[0-9]{5}"
     r")(?![0-9])"
 )
 _DIGITS = re.compile(r"[0-9]{13,19}")
@@ -92,9 +92,14 @@ def brand(value: str) -> str | None:
 
 def find(text: str) -> Iterator[Candidate]:
     for match in _CANDIDATE.finditer(text):
-        raw = match.group()
-        value = raw.replace(" ", "").replace("-", "")
-        yield Candidate(match.start(), match.end(), value, formatted=value != raw)
+        start, end = match.span()
+        value = match.group().replace(" ", "").replace("-", "")
+        if match.group("tail") is not None and validate(value) is Validity.INVALID:
+            # Four groups then a short number is usually an expiry date or a CVV
+            # ("<4 groups> 12/27"), not a 17-19 digit card: keep the four groups.
+            end = match.start("tail")
+            value = value[:16]
+        yield Candidate(start, end, value, formatted=end - start > len(value))
 
 
 def validate(value: str) -> Validity:
@@ -117,6 +122,14 @@ DETECTOR = Detector(
     find=find,
     validate=validate,
     mask=mask,
-    name_hints=("kart no", "kredi karti", "kk no", "card number", "cc number", "pan"),
+    name_hints=(
+        "kart no",
+        "kart numara",
+        "kredi karti",
+        "kk no",
+        "card number",
+        "cc number",
+        "pan",
+    ),
     context_words=("kart", "kredi karti", "visa", "mastercard", "troy"),
 )

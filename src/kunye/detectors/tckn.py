@@ -62,6 +62,7 @@ DETECTOR = Detector(
         "tc",
         "tckn",
         "tcno",
+        "tckno",
         "tc kimlik",
         "kimlik no",
         "kimlik",
