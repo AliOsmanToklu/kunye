@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 
+from kunye.detectors import card as _card
 from kunye.detectors import tckn as _tckn
 from kunye.detectors._text import few_distinct
 
@@ -54,3 +55,34 @@ def iban(rng: random.Random) -> str:
 def format_iban(value: str) -> str:
     """``value`` in groups of four, the way banks print it."""
     return " ".join(value[start : start + 4] for start in range(0, len(value), 4))
+
+
+def _digits(rng: random.Random, count: int) -> str:
+    return "".join(rng.choice("0123456789") for _ in range(count))
+
+
+def luhn_complete(body: str) -> str:
+    """``body`` followed by the digit that makes the whole Luhn-valid."""
+    return next(body + digit for digit in "0123456789" if _card.luhn_ok(body + digit))
+
+
+def card(rng: random.Random, issuer: str = "visa") -> str:
+    """A valid card number of ``issuer`` (a name from ``card.ISSUERS``), not a placeholder."""
+    entry = next(item for item in _card.ISSUERS if item.name == issuer)
+    while True:
+        low, high = rng.choice(entry.ranges)
+        prefix = str(rng.randint(low, high))
+        length = rng.choice(sorted(entry.lengths))
+        value = luhn_complete(prefix + _digits(rng, length - len(prefix) - 1))
+        if not few_distinct(value[6:-1]):
+            return value
+
+
+def imei(rng: random.Random) -> str:
+    """A Luhn-valid 15-digit IMEI-like number: a card-shaped decoy."""
+    return luhn_complete("35" + _digits(rng, 12))
+
+
+def iccid(rng: random.Random) -> str:
+    """A Luhn-valid 19-digit SIM serial (ICCID) starting with 89: a card-shaped decoy."""
+    return luhn_complete("89" + _digits(rng, 16))
