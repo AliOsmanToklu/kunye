@@ -226,3 +226,11 @@ def test_chart_sheets_are_not_containers(tmp_path: Path) -> None:
     sheets = list(xlsx_sheets(found, Limits()))
     assert all(isinstance(item, XlsxSheet) for item in sheets)
     assert [item.name for item in sheets if isinstance(item, XlsxSheet)] == ["kitap.xlsx › Veri"]
+
+
+def test_sheet_wider_than_max_fields_is_cut(tmp_path: Path) -> None:
+    rows: list[list[object]] = [[f"a{index}" for index in range(10)], list(range(10))]
+    path = _book(tmp_path / "genis.xlsx", {"Veri": rows})
+    records, stats = drain(_only(path, Limits(max_fields=3)))
+    assert [field.name for field, _ in records[0]] == ["a0", "a1", "a2"]
+    assert stats.truncated is Truncation.MAX_FIELDS
