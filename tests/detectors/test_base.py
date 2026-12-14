@@ -2,6 +2,7 @@ import re
 from collections.abc import Iterator
 
 from kunye.detectors import Candidate, DataType, Detector, Strength, Validity, whole_value
+from kunye.detectors._base import spans_whole
 from kunye.kvkk import VerbisCategory
 
 
@@ -51,3 +52,11 @@ def test_candidate_repr_does_not_show_the_value() -> None:
     candidate = Candidate(0, len(value), value)
     assert "secretvalue" not in repr(candidate)
     assert candidate.value == value
+
+
+def test_spans_whole_reads_a_list_already_found() -> None:
+    assert spans_whole([Candidate(1, 4, "xxx")], " xxx  ") == Candidate(1, 4, "xxx")
+    assert spans_whole([Candidate(0, 3, "xxx")], "xxx y") is None
+    assert spans_whole([Candidate(0, 2, "xx"), Candidate(3, 5, "xx")], "xx xx") is None
+    assert spans_whole([], "abc") is None
+    assert spans_whole([Candidate(0, 0, "")], "") is None

@@ -317,7 +317,9 @@ description, note, notes, remarks, body, text.
 A field is **free text** if its name has a free-text hint; or if at least 30 % of its
 values contain whitespace *and* their average length is ≥ 30 characters; or if at least
 30 % of its values *contain* a candidate without *being* one (a short `iletisim` cell
-holding "0532 … / ali@…"). Otherwise it is **structured** and the table below applies.
+holding "0532 … / ali@…"). A value that is one candidate as a whole counts towards
+neither share: a column of IBANs printed in groups of four is 32 characters with spaces,
+but it is data, not prose. Otherwise it is **structured** and the table below applies.
 A field is judged by one rule set only: applying the free-text rules to an
 order-number column would turn its 1 % chance passes into detections. Thresholds are named constants in
 `classify.py`; the values are the initial proposal, fixed in phase 1 by the benchmark
