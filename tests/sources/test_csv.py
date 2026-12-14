@@ -1,4 +1,5 @@
 import random
+import time
 from pathlib import Path
 
 import pytest
@@ -200,3 +201,27 @@ def test_utf16_csv_is_read(tmp_path: Path) -> None:
     records, _ = drain(_csv(path))
     assert _names(records) == ["Ad", "Şehir"]
     assert column(records, "Şehir") == ["İzmir"]
+
+
+def test_semicolons_win_over_decimal_commas(tmp_path: Path) -> None:
+    # csv.Sniffer picks "," when both split every row evenly; Turkish exports use ";".
+    lines = [f"Kişi {index};{index},5;Ankara" for index in range(20)]
+    records, _ = drain(_csv(_write_lines(tmp_path / "olcum.csv", lines)))
+    assert all(len(record) == 3 for record in records)
+    assert column(records, "Sütun 2")[:2] == ["0,5", "1,5"]
+
+
+def test_semicolons_with_a_quoted_comma_column(tmp_path: Path) -> None:
+    lines = ["Ad;Not;Şehir"] + [f'Kişi {index};"bir, iki";Van' for index in range(20)]
+    records, _ = drain(_csv(_write_lines(tmp_path / "notlar.csv", lines)))
+    assert _names(records) == ["Ad", "Not", "Şehir"]
+    assert column(records, "Not")[0] == "bir, iki"
+
+
+def test_delimiter_detection_is_fast_on_hostile_input(tmp_path: Path) -> None:
+    # csv.Sniffer's quote regex takes seconds on this 64 KiB pattern.
+    path = tmp_path / "kotu.csv"
+    path.write_text(';"a' * 21_845, encoding="utf-8")
+    started = time.perf_counter()
+    drain(_csv(path))
+    assert time.perf_counter() - started < 3.0

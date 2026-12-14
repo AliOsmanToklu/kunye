@@ -809,10 +809,14 @@ the full report.
   are skipped with `offline_file`: reading one would start a download, a network side effect.
 - Type by extension, confirmed by content where it matters (XLSX is a zip with
   `[Content_Types].xml`; `.xls` is reported as unsupported).
-- **CSV/TSV**: delimiter sniffed among `,` `;` tab `|`; encoding named by a byte order
-  mark (UTF-8, UTF-16 or UTF-32: PowerShell 5.1 and Notepad's "Unicode" write UTF-16 LE),
-  else UTF-8, falling back to CP1254, the encoding of files exported by Turkish
-  Windows/Excel. TXT reads the same way; JSON and JSONL use the byte order mark or UTF-8.
+- **CSV/TSV**: the delimiter, among `;` `,` tab `|`, is the one that splits most of the
+  first 20 rows (parsed with quoting) to one width above one; ties go to the wider split,
+  then to `;` (Turkish Excel; a decimal comma also splits evenly). `csv.Sniffer` is not
+  used: it prefers `,` on ties and its quote regex is quadratic on some inputs. The
+  encoding is the one a byte order mark names (UTF-8, UTF-16 or UTF-32: PowerShell 5.1
+  and Notepad's "Unicode" write UTF-16 LE), else UTF-8, falling back to CP1254, the
+  encoding of files exported by Turkish Windows/Excel. TXT reads the same way; JSON and
+  JSONL use the byte order mark or UTF-8.
   A first row that looks like data gives generic names (`Sütun 1`, …).
 - **XLSX**: openpyxl `read_only=True, data_only=True` (cached values, no formula
   evaluation); one container per sheet; header = first non-empty row.

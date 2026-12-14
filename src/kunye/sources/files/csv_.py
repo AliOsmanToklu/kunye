@@ -9,6 +9,9 @@ process-wide, so a field above its default of 131 072 characters ends the read w
 from __future__ import annotations
 
 import csv
+import io
+import itertools
+from collections import Counter
 from collections.abc import Generator, Iterable, Iterator
 
 from kunye.limits import Limits
@@ -20,7 +23,33 @@ from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
 
 _SNIFF_CHARS = 64 * 1024
-_DELIMITERS = ",;\t|"
+_SNIFF_ROWS = 20
+# In this order on ties: Turkish Excel writes ";", and a decimal comma then splits every
+# row evenly too.
+_DELIMITERS = (";", ",", "\t", "|")
+
+
+def sniff_delimiter(sample: str) -> str:
+    """The delimiter that splits the most of the sample's first rows to one width above
+    one; ties go to the wider split, then to the order of ``_DELIMITERS``. Rows are
+    parsed with quoting, so a quoted delimiter does not count. ``csv.Sniffer`` is not
+    used: it prefers "," on ties, and its quote regex is quadratic on some inputs."""
+    best: tuple[int, int, int] | None = None
+    choice = ","
+    for order, delimiter in enumerate(_DELIMITERS):
+        reader = csv.reader(io.StringIO(sample), delimiter=delimiter)
+        try:
+            rows = (row for row in reader if row)  # a row of bare separators counts
+            widths = [len(row) for row in itertools.islice(rows, _SNIFF_ROWS)]
+        except csv.Error:
+            continue
+        width, count = Counter(widths).most_common(1)[0] if widths else (0, 0)
+        if width < 2:
+            continue
+        score = (count, width, -order)
+        if best is None or score > best:
+            best, choice = score, delimiter
+    return choice
 
 
 def _filled(rows: Iterable[list[str]]) -> Iterator[list[str]]:
@@ -55,10 +84,7 @@ class CsvContainer:
             return "\t"
         with self._open(encoding) as bounded:
             sample = bounded.stream.read(_SNIFF_CHARS)
-        try:
-            return csv.Sniffer().sniff(sample, delimiters=_DELIMITERS).delimiter
-        except csv.Error:
-            return ","
+        return sniff_delimiter(sample)
 
     def _count(self, encoding: str, delimiter: str) -> tuple[bool, int, Truncation | None]:
         """First pass: whether the first row is a header, how many data rows follow (up
