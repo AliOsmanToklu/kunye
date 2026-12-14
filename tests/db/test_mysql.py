@@ -168,19 +168,24 @@ def test_locked_table_times_out(server: tuple[str, str]) -> None:
     _create(url, schema, "u", "a VARCHAR(10)", [("y",)] * 10)
     params: dict[str, Any] = mysql_params(parse_dsn(url), Limits())
     holder = pymysql.connect(**params, autocommit=True)
+    cases = [
+        (Limits(lock_timeout_ms=1000), "lock_timeout_ms"),
+        (Limits(lock_timeout_ms=20_000, statement_timeout_ms=500), "statement_timeout_ms"),
+    ]
     try:
         with holder.cursor() as cursor:
             cursor.execute(f"LOCK TABLES {quote_mysql(schema)}.t WRITE")
-        source = _scan(_in(url, schema), Limits(lock_timeout_ms=1000))
+        sources = [(_scan(_in(url, schema), limits), limit) for limits, limit in cases]
     finally:
         with holder.cursor() as cursor:
             cursor.execute("UNLOCK TABLES")
         holder.close()
-    skipped = _skips(source, schema)[f"{schema}.t"]
-    assert skipped.code is SkipCode.TIMEOUT
-    assert skipped.params["limit"] in ("lock_timeout_ms", "statement_timeout_ms")
-    assert f"{schema}.u" in _ours(source, schema)
-    assert source.status is SourceStatus.PARTIAL
+    for source, limit in sources:
+        assert _skips(source, schema)[f"{schema}.t"] == Skipped(
+            f"{schema}.t", SkipCode.TIMEOUT, {"limit": limit}
+        ), limit
+        assert f"{schema}.u" in _ours(source, schema)
+        assert source.status is SourceStatus.PARTIAL
 
 
 def test_mysql_sampling(server: tuple[str, str]) -> None:
