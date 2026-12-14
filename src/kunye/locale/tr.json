@@ -103,12 +103,18 @@
   "skip.too_deep": "iç içe yapı çok derin",
   "skip.limit_reached": "sınıra ulaşıldı: {limit}; geri kalanı taranmadı",
   "skip.missing_extra": "bu dosya türü için ek paket gerekli: pip install \"kunye[{extra}]\"",
+  "skip.timeout": "sorgu zaman aşımına uğradı ({limit})",
+  "skip.unsupported_column": "ikili ya da uzamsal sütun; taranmadı ({type})",
 
   "error.not_found": "bulunamadı",
   "error.permission_denied": "okuma izni yok",
   "error.link": "sembolik bağlantı; izlenmedi",
   "error.not_regular": "normal bir dosya ya da klasör değil",
   "error.unsupported_source": "adres biçimindeki kaynaklar bu sürümde desteklenmiyor",
+  "error.connection_failed": "veritabanına bağlanılamadı",
+  "error.auth_failed": "veritabanı kullanıcı adını ya da parolasını kabul etmedi",
+  "error.read_error": "kaynağın tablo listesi okunamadı",
+  "error.missing_extra": "bu kaynak için ek paket gerekli: pip install \"kunye[{extra}]\"",
 
   "report.title": "Künye kişisel veri envanteri · {date}",
   "report.confidential": "Bu rapor gizlidir: kişisel verinin nerede olduğunu gösterir, ham değer içermez.",
@@ -130,6 +136,7 @@
   "report.reasons": "Gerekçe: {reasons}",
   "report.samples": "Örnekler: {samples}",
   "report.item_line": "{item}: {reason}",
+  "report.first_rows": "Örnek tablonun başındaki satırlardan alındı; tabloyu tam temsil etmeyebilir.",
 
   "limit.max_file_bytes": "en büyük dosya boyutu",
   "limit.max_zip_bytes": "en büyük XLSX boyutu",
@@ -143,5 +150,9 @@
   "limit.max_fields": "en fazla alan sayısı",
   "limit.max_cell_chars": "en uzun hücre",
   "limit.max_json_depth": "en fazla JSON derinliği",
-  "limit.parse_error": "okunamayan bir satıra gelindi"
+  "limit.parse_error": "okunamayan bir satıra gelindi",
+  "limit.statement_timeout_ms": "sorgu süresi sınırı",
+  "limit.lock_timeout_ms": "kilit bekleme süresi sınırı",
+  "limit.connect_timeout_s": "bağlantı süresi sınırı",
+  "limit.max_tables": "en fazla tablo sayısı"
 }

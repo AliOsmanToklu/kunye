@@ -45,6 +45,7 @@ _HARMLESS_SKIPS = frozenset(
         SkipCode.LINK,
         SkipCode.NOT_REGULAR,
         SkipCode.OFFLINE_FILE,
+        SkipCode.UNSUPPORTED_COLUMN,
     }
 )
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
@@ -130,7 +131,10 @@ class _Scan:
         truncated = stats.truncated
         if truncated is None and too_many_fields:
             truncated = Truncation.MAX_FIELDS
+        # A head-of-table sample is never the whole container, even when as many rows
+        # were read as were sampled.
         exact = stats.rows_sampled == stats.rows_read and truncated is None
+        exact = exact and not stats.first_rows
         results = (
             accumulator.finish(
                 rows_sampled=stats.rows_sampled, row_estimate=stats.row_estimate, exact=exact
@@ -151,6 +155,7 @@ class _Scan:
                 for result in results
                 if result is not None
             ),
+            first_rows=stats.first_rows,
         )
 
     def files(self, root: Path, location: str) -> SourceResult:

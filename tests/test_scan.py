@@ -1,6 +1,6 @@
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,7 @@ from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import (
     Confidence,
+    ContainerKind,
     ContainerResult,
     ErrorCode,
     ScanReport,
@@ -22,7 +23,8 @@ from kunye.models import (
     Truncation,
 )
 from kunye.report import render_json, render_text
-from kunye.scan import ScanOptions, scan
+from kunye.scan import ScanOptions, _Scan, scan
+from kunye.sources import FieldRef, ReadStats, Record
 from kunye.sources.files import walk as walk_module
 from kunye.sources.files.csv_ import CsvContainer
 from kunye.sources.files.walk import FoundFile
@@ -352,3 +354,29 @@ def test_max_fields_counts_json_keys(tmp_path: Path) -> None:
         "genis.json"
     ]
     assert (container.fields_scanned, container.truncated) == (2, Truncation.MAX_FIELDS)
+
+
+class _FirstRows:
+    """A table read from its head: five identity numbers out of about a thousand rows."""
+
+    name = "public.kisiler"
+    kind = ContainerKind.TABLE
+
+    def __init__(self, values: list[str]) -> None:
+        self.values = values
+
+    def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
+        ref = FieldRef("tc_kimlik", "tc_kimlik")
+        for value in self.values:
+            yield [(ref, value)]
+        return ReadStats(5, 5, 1000, None, first_rows=True)
+
+
+def test_a_first_rows_sample_is_never_exact() -> None:
+    rng = random.Random(51)
+    result = _Scan(ScanOptions()).container(_FirstRows([synthetic.tckn(rng) for _ in range(5)]))
+    assert isinstance(result, ContainerResult)
+    assert result.first_rows
+    [field] = result.fields
+    [found] = field.detections
+    assert found.estimated_records == 1000  # scaled: five rows are not the whole table

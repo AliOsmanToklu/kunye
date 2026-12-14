@@ -15,10 +15,12 @@ from kunye.models import (
     ContainerKind,
     ContainerResult,
     Detection,
+    ErrorCode,
     FieldMode,
     FieldResult,
     ScanReport,
     Skipped,
+    SourceResult,
     SourceStatus,
 )
 from kunye.report._display import display
@@ -88,6 +90,8 @@ def _detection(container: ContainerResult, result: FieldResult, found: Detection
         _DETAIL + stats,
         _DETAIL + t("report.reasons", reasons=reasons),
     ]
+    if container.first_rows:
+        lines.append(_DETAIL + t("report.first_rows"))
     if found.samples:
         samples = ", ".join(display(sample) for sample in found.samples)
         lines.append(_DETAIL + t("report.samples", samples=samples))
@@ -109,6 +113,12 @@ def _item(item: str, reason: str) -> str:
 
 def _skipped(item: Skipped) -> str:
     return _item(item.item, t(f"skip.{item.code.value}", **_params(item.params)))
+
+
+def _error(source: SourceResult) -> str:
+    if source.error is ErrorCode.MISSING_EXTRA:
+        return t("error.missing_extra", extra=source.kind.value)
+    return t(f"error.{source.error}")
 
 
 def _section(title_key: str, lines: list[str]) -> list[str]:
@@ -155,7 +165,7 @@ def render_text(report: ScanReport) -> str:
     ]
     lines += _section("report.section.partial", partial)
     failed = [
-        _item(source.location, t(f"error.{source.error.value}"))
+        _item(source.location, _error(source))
         for source in report.sources
         if source.status is SourceStatus.FAILED and source.error is not None
     ]

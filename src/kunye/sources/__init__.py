@@ -12,7 +12,7 @@ from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from kunye.models import ContainerKind, SkipCode, Truncation
+from kunye.models import ContainerKind, ErrorCode, SkipCode, Truncation
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,8 @@ class ReadStats:
     rows_sampled: int  # rows that were passed on
     row_estimate: int | None
     truncated: Truncation | None
+    # The sample is the container's first rows and the container was not read whole.
+    first_rows: bool = False
 
 
 class Container(Protocol):
@@ -53,3 +55,12 @@ class SkipError(Exception):
         super().__init__(code.value)
         self.code = code
         self.params: dict[str, str | int] = dict(params or {})
+
+
+class SourceError(Exception):
+    """A whole source that cannot be read (a database that refuses the connection). The
+    message is the code only: a driver's message can quote the DSN or SQL."""
+
+    def __init__(self, code: ErrorCode) -> None:
+        super().__init__(code.value)
+        self.code = code

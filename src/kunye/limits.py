@@ -25,6 +25,11 @@ class Limits:
     max_fields: int = 1_000
     max_cell_chars: int = 10_000
     max_json_depth: int = 64
+    # Databases (design §8.3): per query, per lock wait, per connection attempt.
+    statement_timeout_ms: int = 30_000
+    lock_timeout_ms: int = 2_000
+    connect_timeout_s: int = 10
+    max_tables: int = 1_000  # per database
 
     def to_dict(self) -> dict[str, int]:
         return asdict(self)
