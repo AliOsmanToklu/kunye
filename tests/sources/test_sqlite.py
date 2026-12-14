@@ -28,6 +28,7 @@ from kunye.sources.files.walk import FoundFile
 from kunye.sources.sqlite import (
     SQLITE_EXTENSIONS,
     SQLITE_HEADER,
+    _uri,
     connect,
     is_sqlite,
     quote_sqlite,
@@ -248,7 +249,7 @@ def test_without_rowid_table_is_a_first_rows_sample(tmp_path: Path) -> None:
     script = "CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;"
     path = _db(tmp_path / "w.db", script, {"t": rows})
     table = _table(path, sample_size=10)
-    assert table.stats == ReadStats(11, 10, None, None, first_rows=True)
+    assert table.stats == ReadStats(50, 10, 50, None, first_rows=True)  # counted
     assert [record[0][1] for record in table.records] == [f"k{index:03}" for index in range(10)]
     assert _result(table).first_rows
     assert _table(path, sample_size=50).stats == ReadStats(50, 50, 50, None, first_rows=False)
@@ -427,3 +428,71 @@ def test_catalog_errors_skip_the_table_or_the_file(
     assert _items(path) == [Skipped("crm.db", SkipCode.READ_ERROR, {"error": "OperationalError"})]
     with pytest.raises(sqlite3.OperationalError):
         connect(path, Limits())  # closed before the error goes on: no ResourceWarning
+
+
+def test_scanning_a_wal_file_leaves_the_folder_untouched(tmp_path: Path) -> None:
+    folder = tmp_path / "wal"
+    folder.mkdir()
+    path = _crm(folder / "crm.db")
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    before = (path.read_bytes(), path.stat().st_mtime_ns, sorted(os.listdir(folder)))
+    assert before[2] == ["crm.db"]
+    report = scan([folder], ScanOptions())
+    scan([path], ScanOptions())
+    assert (path.read_bytes(), path.stat().st_mtime_ns, sorted(os.listdir(folder))) == before
+    assert [container.rows_read for container in report.sources[0].containers] == [200]
+
+
+def test_a_wal_with_a_live_writer_is_read_with_its_commits(tmp_path: Path) -> None:
+    path = _db(tmp_path / "canli.db", "PRAGMA journal_mode=WAL; CREATE TABLE t (a TEXT);")
+    with contextlib.closing(sqlite3.connect(path)) as writer:
+        writer.execute("PRAGMA wal_autocheckpoint = 0")
+        writer.executemany("INSERT INTO t VALUES (?)", [("x",)] * 7)
+        writer.commit()
+        assert (tmp_path / "canli.db-wal").exists()
+        assert _table(path).stats.rows_read == 7
+
+
+def test_sparse_rowids_are_counted_not_spanned(tmp_path: Path) -> None:
+    rng = random.Random(11)
+    rows = [(key, synthetic.tckn(rng)) for key in rng.sample(range(1, 2**62), 3000)]
+    script = "CREATE TABLE t (id INTEGER PRIMARY KEY, tc_kimlik TEXT);"
+    table = _table(_db(tmp_path / "seyrek.db", script, {"t": rows}))
+    assert (table.stats.rows_read, table.stats.row_estimate) == (3000, 3000)
+    [field] = _result(table).fields
+    assert [found.estimated_records for found in field.detections] == [3000]
+
+    sentinel = [*((key, "x") for key in range(1, 5001)), (10**15, "y")]
+    script = "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);"
+    table = _table(_db(tmp_path / "uc.db", script, {"t": sentinel}))
+    assert table.stats.row_estimate == 5001
+    assert table.stats.first_rows  # the key ranges would only find the head
+
+
+def test_a_table_past_the_count_limit_is_estimated_from_its_first_keys(tmp_path: Path) -> None:
+    rows = [(index * 10, "x") for index in range(3000)]
+    script = "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);"
+    path = _db(tmp_path / "buyuk.db", script, {"t": rows})
+    table = _table(path, Limits(max_rows_read=1000), sample_size=100)
+    assert table.stats.row_estimate is not None
+    assert 2900 <= table.stats.row_estimate <= 3100
+    assert not table.stats.first_rows and table.stats.rows_sampled == 100
+
+
+def test_sqlite_uris() -> None:
+    share = "file://sunucu/ortak/a%20b.db"  # what Path.as_uri() gives for \\sunucu\ortak
+    assert _uri(share, immutable=False) == "file:////sunucu/ortak/a%20b.db?mode=ro"
+    windows = "file:///C:/veri/crm.db"
+    assert _uri(windows, immutable=True) == "file:///C:/veri/crm.db?mode=ro&immutable=1"
+    assert _uri("file:///srv/veri.db", immutable=False) == "file:///srv/veri.db?mode=ro"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="UNC paths are Windows paths")
+def test_a_sqlite_file_on_a_share_is_read(tmp_path: Path) -> None:
+    path = _crm(tmp_path / "crm.db").absolute()
+    share = Path(rf"\\localhost\{path.drive[0]}$" + str(path)[2:])
+    if not share.exists():
+        pytest.skip("the administrative share is not reachable here")
+    [table] = [item for item in _tables(share) if isinstance(item, _Table)]
+    assert table.stats.rows_read == 200

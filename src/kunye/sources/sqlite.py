@@ -1,15 +1,21 @@
 """SQLite files, read without changing them (design §12.2).
 
 A file is opened through a `mode=ro` URI with `PRAGMA query_only`, so no statement can
-write and no journal appears beside it. Each statement has a deadline: a progress
+write and no journal appears beside it. A file in WAL mode whose `-wal` file is absent
+(no writer has it open) is also opened `immutable=1`: a read-only connection would
+otherwise create the `-wal` and `-shm` files beside it. With a `-wal` present it is read
+as it is, committed WAL pages included. Each statement has a deadline: a progress
 handler aborts it once `statement_timeout_ms` has passed, and a lock held by a writer is
 waited for `lock_timeout_ms` at most. Reads run outside a transaction, so a writer is
 never blocked for longer than one statement.
 
 Tables are listed from `sqlite_master`; virtual tables are not scanned (their module may
-be missing, and their shadow tables hold the data). A table is sampled by rowid ranges;
-a `WITHOUT ROWID` table gives a first-rows sample. Declared BLOB columns are listed as
-skipped, and a binary value in any other column is read as empty.
+be missing, and their shadow tables hold the data). A table's rows are counted up to
+`max_rows_read`; past that, the rowid span is scaled by the density of the first
+`max_rows_read` rowids, since rowids can be sparse (random 64-bit ids). A table is
+sampled by rowid ranges; a `WITHOUT ROWID` table gives a first-rows sample. Declared
+BLOB columns are listed as skipped, and a binary value in any other column is read as
+empty.
 
 SQL text is built only from identifiers passed through `quote_sqlite`, the rowid
 aliases and integers from `Limits`; every value is a bound parameter (hence the S608
@@ -58,6 +64,26 @@ def quote_sqlite(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _uri(uri: str, *, immutable: bool) -> str:
+    """The read-only SQLite URI of a file URI (``Path.as_uri()``). A UNC path's
+    ``file://host/share/...`` becomes ``file:////host/share/...``: SQLite reads the
+    first form as a remote authority and refuses it."""
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri.removeprefix("file://")
+    return uri + ("?mode=ro&immutable=1" if immutable else "?mode=ro")
+
+
+def _closed_wal(path: Path) -> bool:
+    """Whether the file is in WAL mode (header bytes 18–19 are 2) with no ``-wal`` file
+    beside it, so that nothing can be read from one."""
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(20)
+        return 2 in header[18:20] and not path.with_name(path.name + "-wal").exists()
+    except OSError:
+        return False  # SQLite reports the file's own error when it opens it
+
+
 class _Connection(sqlite3.Connection):
     """A connection whose every statement must finish before its own deadline."""
 
@@ -80,8 +106,9 @@ def _text(data: bytes) -> str:
 def connect(
     path: Path, limits: Limits, clock: Callable[[], float] = time.monotonic
 ) -> sqlite3.Connection:
+    absolute = path.absolute()
     connection = sqlite3.connect(
-        path.absolute().as_uri() + "?mode=ro",
+        _uri(absolute.as_uri(), immutable=_closed_wal(absolute)),
         timeout=limits.lock_timeout_ms / 1000,
         isolation_level=None,
         uri=True,
@@ -152,18 +179,30 @@ class _Reader:
         self._select = ", ".join(values) or "NULL"
         self._rowid = rowid
         self._name = name
+        self._cap = int(limits.max_rows_read)
         self._bounds: tuple[int, int] | None = None
 
     def estimate(self) -> int | None:
-        if self._rowid is None:
+        """The rows, counted up to ``max_rows_read``; past it, the rowid span scaled by
+        the density of the first ``max_rows_read`` rowids (None without a rowid)."""
+        execute, cap, rowid = self._connection.execute, self._cap, self._rowid
+        counted = f"SELECT count(*) FROM (SELECT 1 FROM {self._from} LIMIT ?)"  # noqa: S608 - quoted identifiers
+        (count,) = execute(counted, (cap,)).fetchone()
+        if rowid is not None:
+            bounds = f"SELECT min({rowid}), max({rowid}) FROM {self._from}"  # noqa: S608 - quoted identifiers
+            low, high = execute(bounds).fetchone()
+            self._bounds = None if low is None else (low, high)
+        if count < cap:
+            return int(count)
+        if self._bounds is None:
             return None
-        low, high = self._connection.execute(
-            f"SELECT min({self._rowid}), max({self._rowid}) FROM {self._from}"  # noqa: S608 - quoted identifiers
-        ).fetchone()
-        if low is None:
-            return 0
-        self._bounds = (low, high)
-        return int(high - low + 1)
+        low, high = self._bounds
+        edge = (
+            f"SELECT max({rowid}) FROM"  # noqa: S608 - quoted identifiers
+            f" (SELECT {rowid} FROM {self._from} ORDER BY {rowid} LIMIT ?)"
+        )
+        (last,) = execute(edge, (cap,)).fetchone()
+        return max(cap, cap * int(high - low + 1) // int(last - low + 1))
 
     def head(self, limit: int) -> Sequence[Row]:
         order = f" ORDER BY {self._rowid}" if self._rowid else ""
