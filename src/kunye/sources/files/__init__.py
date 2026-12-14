@@ -13,6 +13,7 @@ from kunye.sources.files.csv_ import CsvContainer
 from kunye.sources.files.json_ import JsonContainer, JsonlContainer
 from kunye.sources.files.text import TextContainer
 from kunye.sources.files.xlsx import xlsx_sheets
+from kunye.sources.sqlite import sqlite_tables
 
 # The module, not its function, is kept: kunye.sources.files.walk stays the module.
 __all__ = ["FileSource"]
@@ -42,5 +43,7 @@ class FileSource:
                 yield JsonContainer(item, limits)
             elif item.kind is ContainerKind.JSONL:
                 yield JsonlContainer(item, limits)
+            elif item.kind is ContainerKind.TABLE:
+                yield from sqlite_tables(item, limits)
             else:
                 yield from xlsx_sheets(item, limits)

@@ -138,3 +138,54 @@ def test_check_root(tmp_path: Path) -> None:
     assert check_root(tmp_path / "yok") is ErrorCode.NOT_FOUND
     assert check_root(tmp_path) is None
     assert check_root(tmp_path / "a.csv") is None
+
+
+def test_sqlite_found_by_header_not_extension(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kunye.sources import sqlite
+    from kunye.sources.files import walk as walk_module
+
+    header = sqlite.SQLITE_HEADER + b"\x10\x00"
+    (tmp_path / "veri.db").write_bytes(header)
+    (tmp_path / "veri").write_bytes(header)
+    (tmp_path / "notlar.db").write_bytes(b"not a database")
+    (tmp_path / "resim.png").write_bytes(header)
+    (tmp_path / "kilitli.sqlite").write_bytes(header)
+    checked: list[str] = []
+
+    def is_sqlite(path: Path) -> bool:
+        checked.append(path.name)
+        if path.name == "kilitli.sqlite":
+            raise PermissionError
+        return sqlite.is_sqlite(path)
+
+    monkeypatch.setattr(walk_module, "is_sqlite", is_sqlite)
+    items = _walk(tmp_path)
+    tables = [item for item in items if isinstance(item, FoundFile)]
+    assert [(item.name, item.kind) for item in tables] == [
+        ("veri", ContainerKind.TABLE),
+        ("veri.db", ContainerKind.TABLE),
+    ]
+    assert _skipped(items) == [
+        Skipped("kilitli.sqlite", SkipCode.PERMISSION_DENIED, {}),
+        Skipped("notlar.db", SkipCode.UNSUPPORTED_TYPE, {"ext": ".db"}),
+        Skipped("resim.png", SkipCode.UNSUPPORTED_TYPE, {"ext": ".png"}),
+    ]
+    assert "resim.png" not in checked  # an unrelated file is never opened
+
+
+def test_a_root_that_cannot_be_checked_is_not_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kunye.sources.files import walk as walk_module
+
+    (tmp_path / "veri.db").write_bytes(b"SQLite format 3\x00")
+    assert walk_module.is_sqlite_file(tmp_path / "veri.db")
+    assert not walk_module.is_sqlite_file(tmp_path)
+
+    def denied(path: Path) -> bool:
+        raise PermissionError
+
+    monkeypatch.setattr(walk_module, "is_sqlite", denied)
+    assert not walk_module.is_sqlite_file(tmp_path / "veri.db")

@@ -62,23 +62,33 @@ def rows_by_key_ranges(
     """A sample of up to ``sample_size`` rows read in chunks that start at keys spread
     over ``bounds``. ``after(start, limit)`` gives at most ``limit`` (key, row) pairs with
     key >= start, in key order. A chunk never starts before the previous one ended, so
-    no row is taken twice."""
+    no row is taken twice, and the rows come in key order.
+
+    The last chunk starts early enough to fill up before the highest key, and a sample
+    still short is completed from the keys before the first chunk: densely keyed tables
+    always fill the sample."""
+    low, high = bounds
     parts = min(_MAX_PARTS, sample_size)
     chunk = math.ceil(sample_size / parts)
     rows: list[Row] = []
+    first: int | None = None
     last: int | None = None
-    for start in key_starts(*bounds, parts, name):
+    for start in key_starts(low, max(low, high - chunk + 1), parts, name):
         if last is not None:
             start = max(start, last + 1)
         limit = min(chunk, sample_size - len(rows))
-        if limit <= 0:
-            break
+        if start > high or limit <= 0:
+            break  # past the last key (a start beyond it may not fit the key's type)
         found = after(start, limit)[:limit]
         if not found:
             break  # no key at or after this start, nor after the next ones
         for key, row in found:
             rows.append(row)
+            first = key if first is None else first
             last = key
+    if first is not None and first > low and len(rows) < sample_size:
+        found = after(low, sample_size - len(rows))[: sample_size - len(rows)]
+        rows[:0] = [row for key, row in found if key < first]
     return rows
 
 

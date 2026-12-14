@@ -15,6 +15,7 @@ from pathlib import Path, PurePath
 
 from kunye.limits import Limits
 from kunye.models import ContainerKind, ErrorCode, SkipCode, Skipped
+from kunye.sources.sqlite import SQLITE_EXTENSIONS, is_sqlite
 
 _KINDS = {
     ".csv": ContainerKind.CSV,
@@ -47,6 +48,22 @@ class FoundFile:
 
 def file_kind(name: str) -> ContainerKind | None:
     return _KINDS.get(PurePath(name).suffix.lower())
+
+
+def _may_be_sqlite(name: str) -> bool:
+    """Only these files are opened to look for SQLite's header, so a tree of unrelated
+    files is not read file by file (plan decision 7)."""
+    suffix = PurePath(name).suffix.lower()
+    return not suffix or suffix in SQLITE_EXTENSIONS
+
+
+def is_sqlite_file(path: Path) -> bool:
+    """Whether a source root is a SQLite file, by the walker's own rule. An error is
+    left for the walk to report."""
+    try:
+        return path.is_file() and _may_be_sqlite(path.name) and is_sqlite(path)
+    except OSError:
+        return False
 
 
 def _is_link(info: os.stat_result) -> bool:
@@ -107,6 +124,13 @@ class _Walk:
             yield Skipped(name, SkipCode.OFFLINE_FILE, {})
             return
         kind = file_kind(name)
+        if kind is None and _may_be_sqlite(name):
+            try:
+                if is_sqlite(path):
+                    kind = ContainerKind.TABLE
+            except OSError as error:
+                yield _error_skip(name, error)
+                return
         if kind is None:
             ext = PurePath(name).suffix.lower()
             count = self.unsupported[ext] = self.unsupported.get(ext, 0) + 1

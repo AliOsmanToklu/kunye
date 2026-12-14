@@ -34,7 +34,7 @@ from kunye.models import (
 from kunye.redact import clean_name
 from kunye.sources import Container, FieldRef, SkipError
 from kunye.sources.files import FileSource
-from kunye.sources.files.walk import check_root
+from kunye.sources.files.walk import check_root, is_sqlite_file
 
 MAX_SAMPLE_SIZE = 100_000
 # Skips that are not a failure to read: the item was never meant to be read.
@@ -158,7 +158,7 @@ class _Scan:
             first_rows=stats.first_rows,
         )
 
-    def files(self, root: Path, location: str) -> SourceResult:
+    def files(self, root: Path, location: str, kind: SourceKind) -> SourceResult:
         options = self.options
         source = FileSource(root, location, options.limits, options.exclude)
         containers: list[ContainerResult] = []
@@ -182,7 +182,7 @@ class _Scan:
             item.code not in _HARMLESS_SKIPS for item in skipped
         )
         return SourceResult(
-            kind=SourceKind.FILES,
+            kind=kind,
             location=location,
             status=SourceStatus.PARTIAL if partial else SourceStatus.OK,
             error=None,
@@ -229,7 +229,10 @@ def scan(
         if error is not None:
             results.append(_failed(kind, location, error))
         else:
-            results.append(run.files(root, location))
+            # A SQLite file given directly is a database source of its own (plan
+            # decision 6); one found in a folder belongs to the files source.
+            kind = SourceKind.SQLITE if is_sqlite_file(root) else SourceKind.FILES
+            results.append(run.files(root, location, kind))
     return ScanReport(
         started_at=started,
         finished_at=_now(),

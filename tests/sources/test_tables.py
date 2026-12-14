@@ -133,13 +133,17 @@ def test_an_underfilled_spread_checks_for_a_small_table() -> None:
 
 
 def test_an_underfilled_spread_of_a_large_table_stays_a_sample() -> None:
-    # A hundred rows at the low end and one far away: the key ranges start past the
-    # cluster and find little, but the head shows more rows than the sample.
-    rows = [*_numbered(100), (10**9, "x")]
-    reader = _Reader(rows, estimate=10**9)
+    # A block sample over statistics that overstate the table (TABLESAMPLE with a stale
+    # estimate) returns few rows; the head shows the table is larger than the sample.
+    class Few(_Reader):
+        def spread(self, sample_size: int, estimate: int | None) -> Sequence[Row] | None:
+            self.calls.append("spread")
+            return self.rows[:3]
+
+    reader = Few(_numbered(100), estimate=10**9)
     _, stats = _read(_table(reader), 50)
     assert reader.calls == ["estimate", "spread", "head"]
-    assert stats.rows_sampled < 50 and stats.rows_read == 10**9 and not stats.first_rows
+    assert stats == ReadStats(10**9, 3, 10**9, None, first_rows=False)
 
 
 @given(
@@ -255,3 +259,18 @@ def test_mapped_errors_become_skips_and_others_propagate() -> None:
     with pytest.raises(SkipError) as caught:
         _read(raising, 10)
     assert caught.value is skip
+
+
+@given(
+    low=st.integers(-(2**63), 2**63),
+    extra=st.integers(0, 400),
+    sample_size=st.integers(1, 120),
+    name=st.text(max_size=5),
+)
+def test_key_range_sampling_fills_the_sample_from_dense_keys(
+    low: int, extra: int, sample_size: int, name: str
+) -> None:
+    keys = list(range(low, low + sample_size + extra))
+    rows = rows_by_key_ranges(_after(keys), (keys[0], keys[-1]), sample_size, name)
+    taken = [row[0] for row in rows]
+    assert len(taken) == sample_size and taken == sorted(set(taken))  # type: ignore[type-var]

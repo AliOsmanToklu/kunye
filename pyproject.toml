@@ -92,8 +92,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# asserts; seeded random.Random for test data; subprocess with sys.executable and git
-"tests/**" = ["S101", "S311", "S603", "S607"]
+# asserts; seeded random.Random for test data; subprocess with sys.executable and git;
+# test databases built from quoted identifiers
+"tests/**" = ["S101", "S311", "S603", "S607", "S608"]
 # synthetic test data: non-cryptographic randomness is the point
 "src/kunye/synthetic.py" = ["S311"]
 "src/kunye/corpus.py" = ["S311"]
