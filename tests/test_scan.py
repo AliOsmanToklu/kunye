@@ -279,3 +279,15 @@ def test_parser_warnings_never_escape(tmp_path: Path, recwarn: pytest.WarningsRe
         "tarihli.xlsx › Sheet"
     ]
     assert len(recwarn) == 0
+
+
+def test_a_text_file_of_bare_values_is_judged_as_a_column(tmp_path: Path) -> None:
+    # SMS and marketing lists are kept as one value per line in .txt files.
+    rng = random.Random(44)
+    tckns = "\n".join(synthetic.tckn(rng) for _ in range(200))
+    (tmp_path / "liste.txt").write_text(tckns + "\n", encoding="utf-8")
+    phones = "\n".join(synthetic.mobile(rng) for _ in range(200))
+    (tmp_path / "telefon.txt").write_text(phones + "\n", encoding="utf-8")
+    found = _findings(scan([tmp_path]))
+    assert ("liste.txt", "(text)", "tckn", Confidence.HIGH) in found
+    assert {item[:3] for item in found} >= {("telefon.txt", "(text)", "phone")}

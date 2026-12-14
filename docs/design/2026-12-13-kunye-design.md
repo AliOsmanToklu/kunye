@@ -323,6 +323,9 @@ values contain whitespace *and* their average length is ≥ 30 characters; or if
 holding "0532 … / ali@…"). A value that is one candidate as a whole counts towards
 neither share: a column of IBANs printed in groups of four is 32 characters with spaces,
 but it is data, not prose. Otherwise it is **structured** and the table below applies.
+A text file's one field is free text by its source, unless at least 50 % of its lines
+are each one candidate (`VALUE_LIST_SHARE`): a list of numbers saved as `.txt` is then
+judged as a column.
 A field is judged by one rule set only: applying the free-text rules to an
 order-number column would turn its 1 % chance passes into detections. Thresholds are named constants in
 `classify.py`, fixed in phase 1 by the benchmark (§7.5, 2026-12-14) and changed only
@@ -341,6 +344,7 @@ together with this document.
 | `PLATE_HIGH_VALIDITY`, `PLATE_MEDIUM_VALIDITY`, `PLATE_MIN_DIVERSITY` | 0.80, 0.80 (was 0.90), 0.50 |
 | `LOW_DIVERSITY`, `LOW_DIVERSITY_MIN_VALID` | 0.20, 20 |
 | `FREE_TEXT_SHARE`, `PROSE_MIN_LENGTH` (mode) | 0.30, 30 characters |
+| `VALUE_LIST_SHARE` (mode of a text file's lines) | 0.50 |
 | `CONTEXT_WINDOW` (free text) | 40 characters |
 | `TEXT_MIN_CONFIRMED`, `TEXT_MIN_PROBABLE`, `TEXT_MIN_VALID_SHARE` | 3, 3, 0.50 |
 
@@ -831,7 +835,9 @@ the full report.
   not a contrary "siparis" field. A JSON file is parsed whole, so one above
   `max_file_bytes` is skipped (`too_large`); a JSONL line that does not parse is
   skipped and the container is marked `parse_error`.
-- **TXT** (and `.log`): one container, one free-text field, rows are lines.
+- **TXT** (and `.log`): one container, one field, rows are lines. The field is free
+  text unless at least half its lines are each one value (§7.3): a phone list saved as
+  `.txt` is judged as a column.
 - Sampling: a cheap first pass counts rows (bounded by the size limit); the second pass
   takes every k-th row from a seeded offset. Containers no larger than the sample are
   read whole, and their counts are exact.

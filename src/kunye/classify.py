@@ -34,6 +34,9 @@ NULL_MARKERS = frozenset({"null", "-", "n/a"})
 CONTEXT_WINDOW = 40  # characters on each side of a free-text candidate (§7.4)
 FREE_TEXT_SHARE = 0.30  # share of prose values, or of values containing a candidate
 PROSE_MIN_LENGTH = 30  # average length of the prose values
+# A field that is free text by its source (a text file's lines) is judged as a column
+# when at least this share of its values are each one candidate: a list saved as .txt.
+VALUE_LIST_SHARE = 0.50
 MAX_SAMPLES = 3  # masked samples per list
 
 # The rule table of design §7.3 and §7.4. v = valid / candidates, r = valid / non_empty,
@@ -274,6 +277,7 @@ class FieldAccumulator:
         "_prose",
         "_prose_chars",
         "_stats",
+        "_whole",
         "field",
     )
 
@@ -289,6 +293,7 @@ class FieldAccumulator:
         # Mode inputs, over values that are not one candidate as a whole.
         self._prose = 0  # values with whitespace inside
         self._prose_chars = 0
+        self._whole = 0  # values that are one candidate as a whole
         self._contains = 0  # values that contain a candidate
 
     @property
@@ -322,6 +327,7 @@ class FieldAccumulator:
             self._add_found(detector, stats, text, found)
         # A value that is one candidate as a whole is data, not prose, even when it is
         # long and spaced (an IBAN in groups of four).
+        self._whole += whole_somewhere
         if not whole_somewhere:
             self._contains += contains
             if len(stripped.split()) > 1:
@@ -374,7 +380,11 @@ class FieldAccumulator:
                 samples.append(masked)
 
     def mode(self) -> FieldMode:
-        if self.field.free_text or is_free_text_name(self.field.hint):
+        if self.field.free_text:
+            if self._non_empty and self._whole / self._non_empty >= VALUE_LIST_SHARE:
+                return FieldMode.STRUCTURED
+            return FieldMode.FREE_TEXT
+        if is_free_text_name(self.field.hint):
             return FieldMode.FREE_TEXT
         if self._non_empty:
             prose_share = self._prose / self._non_empty

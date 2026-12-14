@@ -290,3 +290,11 @@ def test_a_full_distinct_set_does_not_mean_low_diversity() -> None:
     plates = [synthetic.format_plate(synthetic.plate(rng)) for _ in range(3000)]
     [plate] = _finished(_fed(plates, name="alan_2", distinct_cap=100), 1000).values()
     assert plate.confidence is Confidence.MEDIUM  # the most a plate gets without a name hint
+
+
+def test_a_text_field_of_whole_values_is_structured() -> None:
+    rng = random.Random(45)
+    values = [synthetic.tckn(rng) for _ in range(50)] + ["bir not satırı"] * 50
+    assert _fed(values, free_text=True).mode() is FieldMode.STRUCTURED
+    values = [synthetic.tckn(rng) for _ in range(49)] + ["bir not satırı"] * 51
+    assert _fed(values, free_text=True).mode() is FieldMode.FREE_TEXT
