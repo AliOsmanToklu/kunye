@@ -9,6 +9,7 @@ import pytest
 
 from kunye import synthetic
 from kunye.cli import ExitCode, main, shown_argument
+from kunye.i18n import t
 
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "report.v1.json"
 
@@ -92,7 +93,7 @@ def test_failed_source_exit_code_beats_fail_on(tmp_path: Path) -> None:
 
 def test_usage_errors_do_not_echo_values(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["scan"]) == ExitCode.USAGE
-    assert "Taranacak bir dosya ya da klasör belirtilmedi." in capsys.readouterr().err
+    assert "Taranacak bir dosya, klasör ya da --db-env belirtilmedi." in capsys.readouterr().err
 
     for value in ("abc", "0", "100001"):
         assert main(["scan", "x", "--sample-size", value]) == ExitCode.USAGE
@@ -122,9 +123,14 @@ def test_usage_errors_do_not_echo_values(capsys: pytest.CaptureFixture[str]) -> 
 
     assert main(["scan", "postgresql://u:gizlisifre@h/db"]) == ExitCode.USAGE
     err = capsys.readouterr().err
-    assert "Adres biçimindeki kaynaklar" in err
+    assert "Veritabanı adresi komut satırına yazılamaz" in err
     assert "gizlisifre" not in err
     assert "Taranıyor" not in err
+
+    assert main(["scan", "s3://gizli-kova/anahtar"]) == ExitCode.USAGE
+    err = capsys.readouterr().err
+    assert "S3 gibi adres biçimindeki kaynaklar" in err
+    assert "gizli" not in err
 
 
 def test_unknown_arguments_show_their_option_name_only() -> None:
@@ -222,3 +228,94 @@ def test_a_report_that_cannot_be_encoded_leaves_the_old_file(
     assert main(["scan", str(folder), "--output", str(output), "--quiet"]) == 3
     assert "UnicodeEncodeError" in capsys.readouterr().err
     assert output.read_text(encoding="utf-8") == "eski rapor\n"
+
+
+def test_db_env_errors_never_echo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "postgresql://u:Zqgizli@h/db"  # noqa: S105 - made up, must never be echoed
+    monkeypatch.delenv("KUNYE_YOK", raising=False)
+    monkeypatch.setenv("KUNYE_BOS", "")
+    monkeypatch.setenv("KUNYE_BOZUK", "Zqgizli")
+    monkeypatch.setenv("KUNYE_S3", "s3://Zqgizli/anahtar")
+    monkeypatch.setenv("KUNYE_IYI", secret)
+    cases = [
+        (["scan"], t("cli.no_sources")),
+        (["scan", secret], t("cli.positional_dsn")),
+        (["scan", "--db-env", secret], t("cli.db_env_bad_name", position=1)),
+        (["scan", "--db-env", "1KUNYE"], t("cli.db_env_bad_name", position=1)),
+        (["scan", "--db-env", "KUNYE_YOK"], t("cli.db_env_missing", position=1)),
+        (
+            ["scan", "--db-env", "KUNYE_IYI", "--db-env", "KUNYE_BOS"],
+            t("cli.db_env_missing", position=2),
+        ),
+        (["scan", "--db-env", "KUNYE_BOZUK"], t("cli.db_env_bad_url", position=1)),
+        (["scan", "--db-env", "KUNYE_S3"], t("cli.db_env_bad_url", position=1)),
+    ]
+    for args, message in cases:
+        assert main(args) == ExitCode.USAGE, message
+        err = capsys.readouterr().err
+        assert t("cli.error", message=message) in err, message
+        for hidden in ("Zqgizli", "KUNYE_YOK", "KUNYE_BOS", "KUNYE_BOZUK", "KUNYE_S3", "1KUNYE"):
+            assert hidden not in err, message
+
+
+def test_missing_driver_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    real = importlib.util.find_spec
+    gone = {"psycopg", "pymysql"}
+
+    def find_spec(name: str, package: str | None = None) -> object:
+        return None if name in gone else real(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    for variable, url, extra in [
+        ("KUNYE_PG", "postgresql://u:Zqgizli@127.0.0.1/db", "postgres"),
+        ("KUNYE_MY", "mariadb://u:Zqgizli@127.0.0.1/db", "mysql"),
+    ]:
+        monkeypatch.setenv(variable, url)
+        assert main(["scan", "--db-env", variable]) == ExitCode.USAGE
+        err = capsys.readouterr().err
+        assert f'pip install "kunye[{extra}]"' in err
+        assert "Zqgizli" not in err and variable not in err
+
+
+def test_db_env_sources_follow_positional_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import kunye.cli
+    from kunye import scan as real_scan
+    from kunye.models import ScanReport
+    from kunye.scan import ScanOptions
+
+    seen: list[list[str]] = []
+
+    def fake_scan(sources: list[str], options: ScanOptions) -> ScanReport:
+        seen.append(list(sources))
+        return real_scan([], options)
+
+    monkeypatch.setattr(kunye.cli, "scan", fake_scan)
+    monkeypatch.setenv("KUNYE_A", "postgresql://u:Zqgizli@127.0.0.1/a")
+    monkeypatch.setenv("KUNYE_B", "mysql://u@127.0.0.1/b")
+    args = ["scan", "--db-env", "KUNYE_A", str(tmp_path), "--db-env", "KUNYE_B", "--quiet"]
+    assert main(args) == ExitCode.OK
+    assert seen == [[str(tmp_path), "postgresql://u:Zqgizli@127.0.0.1/a", "mysql://u@127.0.0.1/b"]]
+    assert "Zqgizli" not in "".join(capsys.readouterr())
+
+
+@pytest.mark.enable_socket
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_failed_database_exits_3(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("KUNYE_KAPALI", "postgresql://u:Zqgizli@127.0.0.1:1/db?connect_timeout=2")
+    assert main(["scan", "--db-env", "KUNYE_KAPALI", "--format", "json"]) == ExitCode.SOURCE_ERROR
+    out, err = capsys.readouterr()
+    [source] = json.loads(out)["sources"]
+    assert (source["status"], source["error"]) == ("failed", {"code": "connection_failed"})
+    assert source["location"] == "postgresql://u:***@127.0.0.1:1/db"
+    assert "Zqgizli" not in out + err and "KUNYE_KAPALI" not in out + err
+    assert "Taranıyor: postgresql://u:***@127.0.0.1:1/db" in err

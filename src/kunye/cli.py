@@ -3,6 +3,10 @@
 Nothing the user typed is repeated in an error: an argument may be a password pasted in
 the wrong place (design §8.2 T1). A crash prints the exception's type only, never its
 message, which could quote data.
+
+Database URLs carry passwords, so they are taken from environment variables named with
+``--db-env`` and never from the command line, where the shell's history would keep
+them. An error about a ``--db-env`` option names it by its position, not by its value.
 """
 
 from __future__ import annotations
@@ -10,8 +14,10 @@ from __future__ import annotations
 import argparse
 import codecs
 import enum
+import importlib.util
 import io
 import os
+import re
 import sys
 import traceback
 from collections.abc import Iterable, Sequence
@@ -19,9 +25,14 @@ from typing import NoReturn
 
 from kunye import __version__
 from kunye.i18n import number, t
-from kunye.models import Confidence, ScanReport, SourceStatus
+from kunye.models import Confidence, ScanReport, SourceKind, SourceStatus
 from kunye.report import display, render_json, render_text
 from kunye.scan import MAX_SAMPLE_SIZE, ScanOptions, scan
+from kunye.sources.dsn import DB_SCHEMES, DsnError, parse_dsn
+
+_ENV_NAME = re.compile("[A-Za-z_][A-Za-z0-9_]*")
+# The driver module each database needs, and the extra that installs it.
+_DRIVERS = {SourceKind.POSTGRES: ("psycopg", "postgres"), SourceKind.MYSQL: ("pymysql", "mysql")}
 
 
 class ExitCode(enum.IntEnum):
@@ -97,6 +108,13 @@ def _parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
         metavar=t("cli.scan.source_metavar"),
         help=t("cli.scan.sources_help"),
     )
+    sources.add_argument(
+        "--db-env",
+        action="append",
+        default=[],
+        metavar=t("cli.scan.db_env_metavar"),
+        help=t("cli.scan.db_env_help"),
+    )
     scan_options = scan_parser.add_argument_group(t("cli.options_title"))
     scan_options.add_argument("-h", "--help", action="help", help=t("cli.help_help"))
     scan_options.add_argument(
@@ -168,6 +186,36 @@ def _usage_error(parser: argparse.ArgumentParser, message: str) -> int:
     return ExitCode.USAGE
 
 
+def _source_problem(sources: Sequence[str]) -> str | None:
+    """Why a positional source cannot be scanned, if it is a URL."""
+    schemes = [source.split("://", 1)[0].lower() for source in sources if "://" in source]
+    if any(scheme in DB_SCHEMES for scheme in schemes):
+        return t("cli.positional_dsn")
+    return t("cli.url_source") if schemes else None
+
+
+def _database_urls(variables: Sequence[str]) -> tuple[list[str], str | None]:
+    """The URLs held by the ``--db-env`` variables, or why one cannot be used."""
+    urls: list[str] = []
+    kinds: list[SourceKind] = []
+    for position, name in enumerate(variables, 1):
+        if not _ENV_NAME.fullmatch(name):
+            return [], t("cli.db_env_bad_name", position=position)
+        value = os.environ.get(name, "")
+        if not value:
+            return [], t("cli.db_env_missing", position=position)
+        try:
+            kinds.append(parse_dsn(value).kind)
+        except DsnError:
+            return [], t("cli.db_env_bad_url", position=position)
+        urls.append(value)
+    for kind in kinds:
+        module, extra = _DRIVERS[kind]
+        if importlib.util.find_spec(module) is None:
+            return [], t("cli.missing_extra", extra=extra)
+    return urls, None
+
+
 def _progress(message: str, quiet: bool) -> None:
     if not quiet:
         print(message, file=sys.stderr)
@@ -195,7 +243,7 @@ def _exit_code(report: ScanReport, fail_on: str | None) -> int:
     return ExitCode.OK
 
 
-def _scan(args: argparse.Namespace) -> int:
+def _scan(args: argparse.Namespace, sources: Sequence[str]) -> int:
     quiet: bool = args.quiet
     options = ScanOptions(
         sample_size=args.sample_size,
@@ -203,7 +251,7 @@ def _scan(args: argparse.Namespace) -> int:
         exclude=tuple(args.exclude),
         on_source=lambda location: _progress(t("cli.scanning", location=display(location)), quiet),
     )
-    report = scan(args.sources, options)
+    report = scan(sources, options)
     text = render_json(report) if args.format == "json" else render_text(report)
     summary = report.summary
     done = t(
@@ -258,16 +306,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     if unknown:
         shown = ", ".join(shown_argument(token) for token in unknown)
         return _usage_error(used, t("cli.unknown_arguments", arguments=shown))
-    if not args.sources:
+    if not args.sources and not args.db_env:
         return _usage_error(scan_parser, t("cli.no_sources"))
-    if any("://" in source for source in args.sources):
-        return _usage_error(scan_parser, t("cli.url_source"))
+    problem = _source_problem(args.sources)
+    if problem is not None:
+        return _usage_error(scan_parser, problem)
+    urls, problem = _database_urls(args.db_env)
+    if problem is not None:
+        return _usage_error(scan_parser, problem)
     if args.output is not None:
         folder = os.path.dirname(os.path.abspath(args.output))
         if not os.path.isdir(folder):
             return _usage_error(scan_parser, t("cli.output_dir_missing"))
     try:
-        return _scan(args)
+        return _scan(args, [*args.sources, *urls])
     except KeyboardInterrupt:
         print(t("cli.interrupted"), file=sys.stderr)
         return ExitCode.INTERRUPTED

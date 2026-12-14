@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import psycopg
@@ -12,6 +13,7 @@ import pytest
 from psycopg import sql
 
 from kunye import synthetic
+from kunye.cli import ExitCode, main
 from kunye.detectors import DataType
 from kunye.limits import Limits
 from kunye.models import (
@@ -344,7 +346,10 @@ def test_max_tables(pg_schema: tuple[str, str]) -> None:
 
 
 def test_password_never_reaches_any_output(
-    pg_schema: tuple[str, str], capsys: pytest.CaptureFixture[str]
+    pg_schema: tuple[str, str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     url, schema = pg_schema
     password = "Zq-p@ss:w/rd%41"  # noqa: S105 - a throwaway role's, made for this test
@@ -352,13 +357,25 @@ def test_password_never_reaches_any_output(
     with _role(url, schema, password) as role:
         logins = [(role, password), (role, password + "x"), (role + "_yok", password)]
         reports = [scan([_with_user(url, user, secret)]) for user, secret in logins]
+        # The command line, every format, to the screen and to a file.
+        monkeypatch.setenv("KUNYE_TEST_PG_ROLE", _with_user(url, role, password))
+        printed: list[str] = []
+        for output in ("text", "json"):
+            target = tmp_path / f"rapor.{output}"
+            command = ["scan", "--db-env", "KUNYE_TEST_PG_ROLE", "--format", output]
+            assert main(command) == ExitCode.OK
+            assert main([*command, "--output", str(target)]) == ExitCode.OK
+            if output == "json":  # the text report lists only sources with findings
+                assert f"{role}:***@" in target.read_text(encoding="utf-8")
+            printed += capsys.readouterr()
     good, bad, nobody = (report.sources[0] for report in reports)
     assert good.status is not SourceStatus.FAILED
     assert good.location.startswith(f"postgresql://{role}:***@")
     assert (bad.status, bad.error) == (SourceStatus.FAILED, ErrorCode.AUTH_FAILED)
     assert (nobody.status, nobody.error) == (SourceStatus.FAILED, ErrorCode.AUTH_FAILED)
-    out = "".join(capsys.readouterr())
+    out = "".join(printed) + "".join(capsys.readouterr())
     out += "".join(render_text(item) + render_json(item) + repr(item) for item in reports)
+    out += "".join(path.read_text(encoding="utf-8") for path in tmp_path.iterdir())
     for secret in (password, quote(password, safe=""), "p@ss"):
         assert secret not in out
 
