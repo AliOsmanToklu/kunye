@@ -15,7 +15,7 @@ from kunye.limits import Limits
 from kunye.models import ContainerKind, SkipCode, Truncation
 from kunye.sources import FieldRef, ReadStats, Record, SkipError
 from kunye.sources.cells import cell_text, clip
-from kunye.sources.files._io import BoundedText, open_text
+from kunye.sources.files._io import BoundedText, bom_encoding, open_text
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
 
@@ -104,7 +104,7 @@ class JsonContainer:
             data = file.read(limit + 1)
         if len(data) > limit:  # the file grew after the walk
             raise too_large
-        text = data.decode("utf-8-sig", errors="replace")
+        text = data.decode(bom_encoding(data) or "utf-8-sig", errors="replace")
         if not text.strip():
             return [], 0
         try:
@@ -149,10 +149,12 @@ class JsonlContainer:
         return self._found.name
 
     def _open(self) -> BoundedText:
+        with self._found.path.open("rb") as file:
+            encoding = bom_encoding(file.read(4)) or "utf-8-sig"
         return open_text(
             self._found.path,
             max_bytes=self._limits.max_file_bytes,
-            encoding="utf-8-sig",
+            encoding=encoding,
             newline=None,
         )
 

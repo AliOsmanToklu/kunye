@@ -88,8 +88,9 @@ kaynakları (0.2.0); HTML, PDF, CSV ve XLSX raporlar.
 | JSON Lines | `.jsonl`, `.ndjson` | her satırda bir nesne |
 | Excel | `.xlsx`, `.xlsm` | her sayfa ayrı ayrı; `xlsx` ek paketi gerekir |
 
-Metin dosyaları UTF-8 (BOM'lu ya da BOM'suz), değilse Türkçe Windows ve Excel'in
-kullandığı Windows-1254 olarak okunur. Büyük dosyalardan örneklem alınır: en fazla
+Metin dosyaları UTF-8 olarak, dosya bayt sırası işaretiyle (BOM) başlıyorsa UTF-16 ya
+da UTF-32 olarak (PowerShell ve Not Defteri'nin "Unicode" seçeneği UTF-16 yazar), değilse
+Türkçe Windows ve Excel'in kullandığı Windows-1254 olarak okunur. Büyük dosyalardan örneklem alınır: en fazla
 1.000.000 satır sayılır ve bunlara yayılmış `--sample-size` kadar satır incelenir;
 rapordaki kayıt sayıları örneklemden ölçeklenmiş tahminlerdir.
 

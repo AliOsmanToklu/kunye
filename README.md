@@ -89,8 +89,9 @@ The command's messages and reports are in Turkish. Planned: database sources thr
 | JSON Lines | `.jsonl`, `.ndjson` | one object per line |
 | Excel | `.xlsx`, `.xlsm` | each sheet on its own; needs the `xlsx` extra |
 
-Text is read as UTF-8 (with or without a BOM), otherwise as Windows-1254, the encoding
-Turkish Windows and Excel export. A large file is sampled: up to 1,000,000 rows are
+Text is read as UTF-8, or as UTF-16 or UTF-32 when the file starts with a byte order
+mark (PowerShell and Notepad's "Unicode" write UTF-16), otherwise as Windows-1254, the
+encoding Turkish Windows and Excel export. A large file is sampled: up to 1,000,000 rows are
 counted and `--sample-size` rows spread over them are examined; the record counts in
 the report are estimates scaled from the sample.
 

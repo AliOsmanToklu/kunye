@@ -192,3 +192,11 @@ def test_csv_error_in_the_second_pass_marks_parse_error(
     records, stats = drain(container)
     assert column(records, "Ad") == ["Kişi 1"]
     assert (stats.rows_sampled, stats.truncated) == (1, Truncation.PARSE_ERROR)
+
+
+def test_utf16_csv_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "liste.csv"
+    path.write_bytes("﻿Ad;Şehir\r\nAyşe;İzmir\r\n".encode("utf-16-le"))
+    records, _ = drain(_csv(path))
+    assert _names(records) == ["Ad", "Şehir"]
+    assert column(records, "Şehir") == ["İzmir"]

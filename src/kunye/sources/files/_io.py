@@ -14,11 +14,34 @@ if TYPE_CHECKING:
 _SNIFF_BYTES = 64 * 1024
 
 
+# UTF-32 LE first: its byte order mark starts with UTF-16 LE's.
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def bom_encoding(head: bytes) -> str | None:
+    """The encoding a byte order mark at the start of ``head`` names, if there is one.
+    Windows PowerShell 5.1's ">" and Notepad's "Unicode" write UTF-16 LE with one."""
+    for bom, encoding in _BOMS:
+        if head.startswith(bom):
+            return encoding
+    return None
+
+
 def detect_encoding(path: Path) -> str:
-    """ "utf-8-sig" when the start of the file is UTF-8 (with or without a BOM),
-    otherwise "cp1254", the encoding of files Turkish Windows and Excel export."""
+    """The encoding a byte order mark names; else "utf-8-sig" when the start of the
+    file is UTF-8, otherwise "cp1254", the encoding of files Turkish Windows and Excel
+    export."""
     with path.open("rb") as file:
         head = file.read(_SNIFF_BYTES)
+    bom = bom_encoding(head)
+    if bom is not None:
+        return bom
     try:
         codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
     except UnicodeDecodeError:

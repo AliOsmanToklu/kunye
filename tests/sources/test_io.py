@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kunye.sources.files._io import detect_encoding, open_text
 
 
@@ -39,3 +41,23 @@ def test_open_text_replaces_bad_bytes(tmp_path: Path) -> None:
         text = bounded.stream.read()
     assert "�" in text
     assert text.endswith("b")
+
+
+@pytest.mark.parametrize(
+    ("encoding", "expected"),
+    [
+        ("utf-16-le", "utf-16"),
+        ("utf-16-be", "utf-16"),
+        ("utf-32-le", "utf-32"),
+        ("utf-32-be", "utf-32"),
+    ],
+)
+def test_detect_encoding_reads_unicode_byte_order_marks(
+    tmp_path: Path, encoding: str, expected: str
+) -> None:
+    # PowerShell 5.1's ">" and Notepad's "Unicode" write UTF-16 LE with a BOM.
+    path = tmp_path / "metin.txt"
+    path.write_bytes("﻿Ad;Şehir\n".encode(encoding))
+    assert detect_encoding(path) == expected
+    with open_text(path, max_bytes=1000, encoding=expected, newline=None) as bounded:
+        assert bounded.stream.read() == "Ad;Şehir\n"
