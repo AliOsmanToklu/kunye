@@ -286,7 +286,10 @@ For every (field, detector) pair the accumulator collects, over the sampled valu
 - `avg_length` and `whitespace_share`, to pick the field's mode at the end
 
 Derived: **validity** `v = valid / candidates`, **ratio** `r = valid / non_empty`,
-**diversity** `d = distinct_valid / valid`.
+**diversity** `d = distinct_valid / valid`. A field can hold more values than sampled
+rows (arrays inside a JSON row): once the digest set reaches its cap, `d` is only a
+lower bound, so it counts as 1 in the rules (no low-diversity step, plate diversity
+met) and `distinct_ratio` is left out of the report's stats.
 
 ### 7.2 Field-name hints
 
@@ -813,7 +816,10 @@ the full report.
   A first row that looks like data gives generic names (`Sütun 1`, …).
 - **XLSX**: openpyxl `read_only=True, data_only=True` (cached values, no formula
   evaluation); one container per sheet; header = first non-empty row.
-- **JSON / JSONL**: a top-level array of objects or one object per line gives rows;
+- **JSON / JSONL**: a top-level array of objects or one object per line gives rows, and
+  so does an object whose only member is an array (`{"data": [...]}`, same paths); an
+  object with other members beside its array stays one row. A `.json` file holding one
+  document per line (mongoexport, BigQuery) is read as JSONL;
   nested keys flatten to paths with array indices collapsed (`$.orders[].phone`);
   arrays of scalars give one value per element. Keys that are not identifiers are
   quoted (`$["ad soyad"]`); Unicode letters stay in the short form (`$.müşteri_adı`).

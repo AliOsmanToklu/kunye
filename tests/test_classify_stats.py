@@ -9,7 +9,7 @@ from kunye import synthetic
 from kunye.classify import NULL_MARKERS, FieldAccumulator, TextVerdict, TypeStats, judge
 from kunye.detectors import DataType, get
 from kunye.detectors._text import normalize
-from kunye.models import FieldMode
+from kunye.models import Confidence, Detection, FieldMode, ReasonCode
 from kunye.sources import FieldRef
 
 _KEY = b"k" * 16
@@ -270,3 +270,23 @@ def test_formatted_values_do_not_make_a_field_free_text() -> None:
 def test_type_stats_defaults() -> None:
     stats = TypeStats()
     assert all(getattr(stats, field.name) in (0, set(), []) for field in dataclasses.fields(stats))
+
+
+def _finished(accumulator: FieldAccumulator, rows: int) -> dict[DataType, Detection]:
+    found = accumulator.finish(rows_sampled=rows, row_estimate=rows, exact=True)
+    assert found is not None
+    return {detection.data_type: detection for detection in found.detections}
+
+
+def test_a_full_distinct_set_does_not_mean_low_diversity() -> None:
+    # More values than the cap (arrays inside rows): the distinct share is only a lower
+    # bound, so it must not lower the level.
+    rng = random.Random(43)
+    emails = _fed([synthetic.email(rng) for _ in range(6000)], name="alan_1", distinct_cap=100)
+    [email] = _finished(emails, 1000).values()
+    assert email.confidence is Confidence.HIGH
+    assert ReasonCode.LOW_DIVERSITY not in {r.code for r in email.reasons}
+    assert "distinct_ratio" not in email.stats
+    plates = [synthetic.format_plate(synthetic.plate(rng)) for _ in range(3000)]
+    [plate] = _finished(_fed(plates, name="alan_2", distinct_cap=100), 1000).values()
+    assert plate.confidence is Confidence.MEDIUM  # the most a plate gets without a name hint

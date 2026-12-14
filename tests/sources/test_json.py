@@ -250,3 +250,33 @@ def test_json_with_a_unicode_byte_order_mark(tmp_path: Path, encoding: str) -> N
     lines.write_bytes('﻿{"şehir": "İzmir"}\n{"şehir": "Van"}\n'.encode(encoding))
     records, _ = drain(_jsonl(lines))
     assert column(records, "$.şehir") == ["İzmir", "Van"]
+
+
+def test_json_lines_saved_as_json_are_read_as_lines(tmp_path: Path) -> None:
+    # mongoexport and BigQuery write one object per line into a ".json" file.
+    path = tmp_path / "export.json"
+    path.write_text('{"ad": "Ali"}\n{"ad": "Ayşe"}\n{"ad": "Can"}\n', encoding="utf-8")
+    records, stats = drain(_json(path))
+    assert column(records, "$.ad") == ["Ali", "Ayşe", "Can"]
+    assert (stats.rows_read, stats.rows_sampled, stats.truncated) == (3, 3, None)
+
+
+def test_object_wrapping_one_array_is_read_like_the_array(tmp_path: Path) -> None:
+    path = _dump(tmp_path / "sarili.json", {"data": [{"n": index} for index in range(100)]})
+    records, stats = drain(_json(path), sample_size=10)
+    assert (stats.rows_read, stats.rows_sampled, stats.truncated) == (100, 10, None)
+    assert {field.name for record in records for field, _ in record} == {"$.data[].n"}
+    assert {field.hint for record in records for field, _ in record} == {"n"}
+    scalars = _dump(tmp_path / "liste.json", {"telefonlar": ["a", "b", "c"]})
+    records, stats = drain(_json(scalars))
+    assert [(field.name, field.hint) for record in records for field, _ in record] == [
+        ("$.telefonlar[]", "telefonlar")
+    ] * 3
+    assert stats.rows_read == 3
+
+
+def test_object_with_an_array_beside_other_members_stays_one_record(tmp_path: Path) -> None:
+    path = _dump(tmp_path / "api.json", {"sayfa": 1, "data": [{"n": 1}, {"n": 2}]})
+    records, stats = drain(_json(path))
+    assert stats.rows_read == 1
+    assert column(records, "$.data[].n") == ["1", "2"]

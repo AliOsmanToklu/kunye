@@ -176,14 +176,22 @@ def _plate_level(valid: int, v: float, r: float, d: float, hint: bool) -> _Level
 
 
 def classify_structured(
-    detector: Detector, stats: TypeStats, non_empty: int, *, hint: bool, contrary: bool
+    detector: Detector,
+    stats: TypeStats,
+    non_empty: int,
+    *,
+    hint: bool,
+    contrary: bool,
+    distinct_capped: bool = False,
 ) -> tuple[Confidence | None, tuple[Reason, ...]]:
     """The confidence that a structured field holds ``detector``'s type (§7.3), with
-    the reasons in the documented order; (None, ()) below low."""
+    the reasons in the documented order; (None, ()) below low. ``distinct_capped``: the
+    distinct set reached its cap, so its share is only a lower bound and says nothing
+    of low diversity."""
     valid = stats.valid
     v = _share(valid, stats.candidates)
     r = _share(valid, non_empty)
-    d = _share(len(stats.distinct), valid)
+    d = 1.0 if distinct_capped else _share(len(stats.distinct), valid)
     formatted = _share(stats.formatted, valid)
     checksum = detector.strength is Strength.CHECKSUM
     if checksum:
@@ -395,12 +403,14 @@ class FieldAccumulator:
             count, samples = stats.text_values, stats.text_samples
         else:
             hint = self.field.hint
+            capped = len(stats.distinct) >= self._distinct_cap
             confidence, reasons = classify_structured(
                 detector,
                 stats,
                 self._non_empty,
                 hint=name_matches(hint, detector.name_hints),
                 contrary=is_contrary(hint),
+                distinct_capped=capped,
             )
             figures = {
                 "candidates": stats.candidates,
@@ -408,8 +418,9 @@ class FieldAccumulator:
                 "placeholders": stats.placeholders,
                 "validity": _round(_share(stats.valid, stats.candidates)),
                 "ratio": _round(_share(stats.valid, self._non_empty)),
-                "distinct_ratio": _round(_share(len(stats.distinct), stats.valid)),
             }
+            if not capped:  # a full set gives only a lower bound
+                figures["distinct_ratio"] = _round(_share(len(stats.distinct), stats.valid))
             if detector.id is DataType.PHONE:
                 figures["formatted"] = stats.formatted
                 figures["service_numbers"] = stats.service_numbers
