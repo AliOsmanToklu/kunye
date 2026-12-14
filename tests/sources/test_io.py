@@ -57,7 +57,7 @@ def test_detect_encoding_reads_unicode_byte_order_marks(
 ) -> None:
     # PowerShell 5.1's ">" and Notepad's "Unicode" write UTF-16 LE with a BOM.
     path = tmp_path / "metin.txt"
-    path.write_bytes("﻿Ad;Şehir\n".encode(encoding))
+    path.write_bytes("\ufeffAd;Şehir\n".encode(encoding))
     assert detect_encoding(path) == expected
     with open_text(path, max_bytes=1000, encoding=expected, newline=None) as bounded:
         assert bounded.stream.read() == "Ad;Şehir\n"

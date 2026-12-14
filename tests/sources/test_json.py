@@ -243,11 +243,11 @@ def test_degenerate_json_files(tmp_path: Path, name: str, content: bytes) -> Non
 @pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be", "utf-32-le"])
 def test_json_with_a_unicode_byte_order_mark(tmp_path: Path, encoding: str) -> None:
     path = tmp_path / "kayit.json"
-    path.write_bytes('﻿[{"şehir": "İzmir"}]'.encode(encoding))
+    path.write_bytes('\ufeff[{"şehir": "İzmir"}]'.encode(encoding))
     records, _ = drain(_json(path))
     assert column(records, "$.şehir") == ["İzmir"]
     lines = tmp_path / "olay.jsonl"
-    lines.write_bytes('﻿{"şehir": "İzmir"}\n{"şehir": "Van"}\n'.encode(encoding))
+    lines.write_bytes('\ufeff{"şehir": "İzmir"}\n{"şehir": "Van"}\n'.encode(encoding))
     records, _ = drain(_jsonl(lines))
     assert column(records, "$.şehir") == ["İzmir", "Van"]
 

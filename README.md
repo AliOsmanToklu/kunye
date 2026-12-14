@@ -37,6 +37,9 @@ those about databases and connections take effect with 0.2.0.
   `--no-samples` removes samples altogether.
 - No raw value is written to any output, log or error message. Error messages do not
   repeat what you typed either: an argument may be a password pasted in the wrong place.
+- Names can hold values too (a CV saved under its owner's identity number, a JSON map
+  keyed by identity numbers): values found in file, folder, sheet and column names are
+  masked, and a JSON key that is a value is shown as `*` (`$.personel.*.eposta`).
 - A report written with `--output` is readable by its owner only (mode 0600 on Linux
   and macOS): it says where personal data is.
 - Künye writes nothing but that report. It never follows a symbolic link and never

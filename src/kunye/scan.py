@@ -7,6 +7,7 @@ exception's type name is the most that reaches the report, never its message.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import secrets
@@ -30,6 +31,7 @@ from kunye.models import (
     SourceStatus,
     Truncation,
 )
+from kunye.redact import clean_name
 from kunye.sources import Container, FieldRef, SkipError
 from kunye.sources.files import FileSource
 from kunye.sources.files.walk import check_root
@@ -71,6 +73,14 @@ class ScanOptions:
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
+
+
+def _clean_skip(item: Skipped) -> Skipped:
+    params = {
+        key: clean_name(value) if isinstance(value, str) else value
+        for key, value in item.params.items()
+    }
+    return Skipped(clean_name(item.item), item.code, params)
 
 
 def _skip(name: str, error: Exception) -> Skipped:
@@ -127,15 +137,20 @@ class _Scan:
             )
             for accumulator in accumulators.values()
         )
+        # Names come from the data and can hold values (T1): they enter the model masked.
         return ContainerResult(
-            name=container.name,
+            name=clean_name(container.name),
             kind=container.kind,
             rows_read=stats.rows_read,
             rows_sampled=stats.rows_sampled,
             row_estimate=stats.row_estimate,
             truncated=truncated,
             fields_scanned=len(accumulators),
-            fields=tuple(result for result in results if result is not None),
+            fields=tuple(
+                dataclasses.replace(result, name=clean_name(result.name))
+                for result in results
+                if result is not None
+            ),
         )
 
     def files(self, root: Path, location: str) -> SourceResult:
@@ -151,11 +166,11 @@ class _Scan:
             warnings.simplefilter("ignore", UserWarning)
             for item in source.items():
                 if isinstance(item, Skipped):
-                    skipped.append(item)
+                    skipped.append(_clean_skip(item))
                     continue
                 result = self.container(item)
                 if isinstance(result, Skipped):
-                    skipped.append(result)
+                    skipped.append(_clean_skip(result))
                 else:
                     containers.append(result)
         partial = any(container.truncated for container in containers) or any(
@@ -198,7 +213,7 @@ def scan(
         if "://" in text:
             kind, location = _url_location(text)
         else:
-            kind, location = SourceKind.FILES, text
+            kind, location = SourceKind.FILES, clean_name(text)
         if options.on_source is not None:
             options.on_source(location)
         if "://" in text:

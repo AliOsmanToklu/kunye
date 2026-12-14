@@ -1,5 +1,6 @@
 """Design T1: no value read from the data reaches any output, whatever the options."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from kunye.cli import main
+from kunye.detectors import DataType, Validity, get
 from tests.test_samples import make_samples
 from tests.test_scan import date_formatted_ids
 
@@ -27,6 +29,15 @@ def test_no_generated_value_reaches_any_output(
     samples = make_samples.build_samples(data, seed=99)
     first = next(iter(sorted(samples.values)))
     (data / "bozuk.json").write_text('{"tc": "' + first + '", ]', encoding="utf-8")
+    # Names that hold values: a CV and a folder named after identity numbers, and a JSON
+    # map keyed by them.
+    tckn = get(DataType.TCKN)
+    ids = sorted(v for v in samples.values if tckn.validate(v) is Validity.VALID)[:4]
+    (data / f"{ids[0]}_ozgecmis.pdf").write_bytes(b"%PDF-1.4\n")
+    (data / ids[1]).mkdir()
+    (data / ids[1] / "not.txt").write_text("merhaba\n", encoding="utf-8")
+    people = {value: {"ad": "Ali"} for value in ids[2:]}
+    (data / "harita.json").write_text(json.dumps({"kisiler": people}), encoding="utf-8")
     out = tmp_path / "rapor.txt"
     main(["scan", str(data), "--output", str(out), *args])
     main(["scan", str(data), *args])  # the stdout variant

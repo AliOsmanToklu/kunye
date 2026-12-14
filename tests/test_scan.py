@@ -21,6 +21,7 @@ from kunye.models import (
     SourceStatus,
     Truncation,
 )
+from kunye.report import render_json, render_text
 from kunye.scan import ScanOptions, scan
 from kunye.sources.files import walk as walk_module
 from kunye.sources.files.csv_ import CsvContainer
@@ -291,3 +292,57 @@ def test_a_text_file_of_bare_values_is_judged_as_a_column(tmp_path: Path) -> Non
     found = _findings(scan([tmp_path]))
     assert ("liste.txt", "(text)", "tckn", Confidence.HIGH) in found
     assert {item[:3] for item in found} >= {("telefon.txt", "(text)", "phone")}
+
+
+def test_names_that_hold_values_are_masked(tmp_path: Path) -> None:
+    # CVs saved under their owner's identity number, a folder, sheet and header named
+    # after values, and a JSON map keyed by identity numbers (design §8.2 T1).
+    rng = random.Random(46)
+    ids = [synthetic.tckn(rng) for _ in range(20)]
+    phone = synthetic.format_phone(synthetic.mobile(rng), "trunk")
+    root = tmp_path / "veri"
+    folder = root / ids[0]
+    folder.mkdir(parents=True)
+    for value in ids[1:3]:
+        (root / f"{value}_ozgecmis.pdf").write_bytes(b"%PDF-1.4\n")
+    (folder / "a.csv").write_text(f"Ad;Tel {phone}\nAli;yok\n", encoding="utf-8")
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = ids[3]
+    sheet.append(["Ad"])
+    sheet.append(["Ali"])
+    workbook.save(root / "kitap.xlsx")
+    people = {
+        value: {"eposta": synthetic.email(rng), "tel": synthetic.mobile(rng)} for value in ids[4:19]
+    }
+    (root / "kisiler.json").write_text(json.dumps({"personel": people}), encoding="utf-8")
+
+    report = scan([root, folder])
+
+    rendered = json.dumps(report.to_dict(), ensure_ascii=False) + render_text(report)
+    secrets = [*ids, phone]
+    assert not any(value in rendered for value in secrets)
+    assert ("kisiler.json", "$.personel.*.eposta", "email", Confidence.HIGH) in _findings(report)
+    names = {result.name for result in _containers(report)["kisiler.json"].fields}
+    assert names == {"$.personel.*.eposta", "$.personel.*.tel"}
+    assert report.sources[1].location != str(folder)
+
+
+def test_lone_surrogates_in_names_become_replacement_characters(tmp_path: Path) -> None:
+    rng = random.Random(47)
+    rows = ", ".join(f'{{"eposta\\ud83d": "{synthetic.email(rng)}"}}' for _ in range(10))
+    (tmp_path / "bozuk.json").write_text(f"[{rows}]", encoding="utf-8")
+    report = scan([tmp_path])
+    [field] = _containers(report)["bozuk.json"].fields
+    assert field.name == '$["eposta\ufffd"]'
+    render_text(report).encode("utf-8")
+    render_json(report).encode("utf-8")
+
+
+def test_max_fields_counts_json_keys(tmp_path: Path) -> None:
+    (tmp_path / "genis.json").write_text(json.dumps([{f"k{i}": i for i in range(5)}]), "utf-8")
+    container = _containers(scan([tmp_path], ScanOptions(limits=Limits(max_fields=2))))[
+        "genis.json"
+    ]
+    assert (container.fields_scanned, container.truncated) == (2, Truncation.MAX_FIELDS)

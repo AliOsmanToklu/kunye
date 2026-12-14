@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from kunye.limits import Limits
 from kunye.models import ContainerKind, SkipCode, Truncation
+from kunye.redact import is_value
 from kunye.sources import FieldRef, ReadStats, Record, SkipError
 from kunye.sources.cells import cell_text, clip
 from kunye.sources.files._io import BoundedText, bom_encoding, open_text
@@ -27,7 +28,12 @@ Pair = tuple[FieldRef, str | None]
 
 def _child(path: str, key: str) -> str:
     # Shorthand for identifiers (Unicode letters included, as RFC 9535 allows), quoted
-    # otherwise: "ad soyad", "a.b", "1a" and "" need brackets to stay unambiguous.
+    # otherwise: "ad soyad", "a.b", "1a" and "" need brackets to stay unambiguous. A key
+    # that is itself a value (a map keyed by identity numbers) becomes ".*": the path
+    # must not show it, and the map's entries are then one field, not one per key. A
+    # key named "*" is quoted, so the two never meet.
+    if is_value(key):
+        return f"{path}.*"
     if key.isidentifier():
         return f"{path}.{key}"
     return f"{path}[{json.dumps(key, ensure_ascii=False)}]"
@@ -48,7 +54,8 @@ def flatten(
             cut = True
         elif isinstance(node, dict):
             for key, value in node.items():
-                visit(value, _child(path, key), key, depth + 1)
+                child = _child(path, key)
+                visit(value, child, hint if child.endswith(".*") else key, depth + 1)
         elif isinstance(node, list):
             for value in node:
                 visit(value, f"{path}[]", hint, depth + 1)
@@ -138,7 +145,8 @@ class JsonContainer:
         if isinstance(document, dict) and len(document) == 1 and depth >= 2:
             [(key, value)] = document.items()
             if isinstance(value, list):
-                return _Rows(value, depth - 2, f"{_child('$', key)}[]", key)
+                root = _child("$", key)
+                return _Rows(value, depth - 2, f"{root}[]", "" if root == "$.*" else key)
         if isinstance(document, dict) and not document:
             return _Rows([], depth)
         return _Rows([document], depth)

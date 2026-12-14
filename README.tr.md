@@ -37,6 +37,10 @@ beri geçerli; veritabanları ve bağlantılarla ilgili olanlar 0.2.0 ile yürü
   örnekleri tamamen kaldırır.
 - Ham değerler hiçbir çıktıya, loga veya hata mesajına yazılmaz. Hata mesajları
   yazdığınız argümanı da tekrarlamaz: yanlış yere yapıştırılmış bir parola olabilir.
+- Adlar da değer taşıyabilir (sahibinin T.C. kimlik numarasıyla kaydedilmiş bir
+  özgeçmiş, kimlik numaralarıyla anahtarlanmış bir JSON haritası): dosya, klasör, sayfa
+  ve sütun adlarında bulunan değerler maskelenir, değer olan bir JSON anahtarı `*`
+  olarak gösterilir (`$.personel.*.eposta`).
 - `--output` ile yazılan raporu yalnızca sahibi okuyabilir (Linux ve macOS'ta 0600
   izni): kişisel verinin nerede olduğunu gösterir.
 - Künye o rapordan başka hiçbir şey yazmaz. Sembolik bağlantıları izlemez ve diskte

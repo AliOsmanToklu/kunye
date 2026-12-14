@@ -174,12 +174,14 @@ def _progress(message: str, quiet: bool) -> None:
 
 
 def _write(path: str, text: str) -> None:
-    """Write the report readable by its owner only (it says where personal data is)."""
+    """Write the report readable by its owner only (it says where personal data is).
+    The text is encoded first, so a report that cannot be leaves an old file whole."""
+    data = text.encode("utf-8")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
-    with open(os.open(path, flags, 0o600), "w", encoding="utf-8", newline="\n") as stream:
+    with open(os.open(path, flags, 0o600), "wb") as stream:
         if sys.platform != "win32":
             os.fchmod(stream.fileno(), 0o600)  # O_CREAT's mode does not apply to an old file
-        stream.write(text)
+        stream.write(data)
 
 
 def _exit_code(report: ScanReport, fail_on: str | None) -> int:

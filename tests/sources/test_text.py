@@ -84,6 +84,6 @@ def test_text_line_of_exactly_the_limit_is_not_cut(tmp_path: Path) -> None:
 
 def test_utf16_text_is_read(tmp_path: Path) -> None:
     path = tmp_path / "notlar.txt"
-    path.write_bytes("﻿bir satır\nikinci satır\n".encode("utf-16-le"))
+    path.write_bytes("\ufeffbir satır\nikinci satır\n".encode("utf-16-le"))
     records, _ = drain(_text(path))
     assert [cell for record in records for _, cell in record] == ["bir satır", "ikinci satır"]

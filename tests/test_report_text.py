@@ -99,20 +99,34 @@ def test_text_report_sanitises_names() -> None:
     container = dataclasses.replace(
         files.containers[0],
         name="a\x1b[31m.csv",
-        fields=(dataclasses.replace(files.containers[0].fields[0], name="x‮y\ny"),),
+        fields=(dataclasses.replace(files.containers[0].fields[0], name="x\u202ey\ny"),),
     )
-    skipped = (Skipped("b⁦.xls", SkipCode.UNSUPPORTED_TYPE, {"ext": ".x\x07ls"}),)
+    skipped = (Skipped("b\u2066.xls", SkipCode.UNSUPPORTED_TYPE, {"ext": ".x\x07ls"}),)
     files = dataclasses.replace(files, containers=(container,), skipped=skipped)
     text = render_text(dataclasses.replace(report, sources=(files,)))
-    for bad in ("\x1b", "‮", "⁦", "\x07"):
+    for bad in ("\x1b", "\u202e", "\u2066", "\x07"):
         assert bad not in text
     assert '  a�[31m.csv › "x�y�y"' in text.splitlines()
 
 
 def test_display() -> None:
-    assert display("ok › ş") == "ok › ş"
-    for char in ("\x00", "\x1f", "\x7f", "\x80", "\x9f", "‪", "‮", "⁦", "⁩"):
-        assert display(f"a{char}b") == "a�b"
+    assert display("ok \u203a \u015f") == "ok \u203a \u015f"
+    unsafe: tuple[str, ...] = (
+        "\x00",
+        "\x1f",
+        "\x7f",
+        "\x80",
+        "\x9f",
+        "\u202a",
+        "\u202e",
+        "\u2066",
+        "\u2069",
+    )
+    # Line and paragraph separators break lines in some editors (a forged report line);
+    # LRM, RLM and ALM reorder text; a lone surrogate cannot be written as UTF-8.
+    unsafe += ("\u2028", "\u2029", "\u200e", "\u200f", "\u061c", "\ud800", "\udfff")
+    for char in unsafe:
+        assert display(f"a{char}b") == "a\ufffdb"
 
 
 def _everything() -> ScanReport:

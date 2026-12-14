@@ -210,3 +210,15 @@ def test_internal_error_shows_type_only(
     assert "gizli" not in err
     assert "test_cli_scan.py:" in err
     assert ", broken" in err
+
+
+def test_a_report_that_cannot_be_encoded_leaves_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = _data(tmp_path)
+    output = tmp_path / "rapor.txt"
+    output.write_text("eski rapor\n", encoding="utf-8")
+    monkeypatch.setattr("kunye.cli.render_text", lambda report: "bozuk \ud800\n")
+    assert main(["scan", str(folder), "--output", str(output), "--quiet"]) == 3
+    assert "UnicodeEncodeError" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "eski rapor\n"

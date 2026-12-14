@@ -197,7 +197,7 @@ def test_csv_error_in_the_second_pass_marks_parse_error(
 
 def test_utf16_csv_is_read(tmp_path: Path) -> None:
     path = tmp_path / "liste.csv"
-    path.write_bytes("﻿Ad;Şehir\r\nAyşe;İzmir\r\n".encode("utf-16-le"))
+    path.write_bytes("\ufeffAd;Şehir\r\nAyşe;İzmir\r\n".encode("utf-16-le"))
     records, _ = drain(_csv(path))
     assert _names(records) == ["Ad", "Şehir"]
     assert column(records, "Şehir") == ["İzmir"]
