@@ -126,7 +126,8 @@ def xlsx_sheets(found: FoundFile, limits: Limits) -> Iterator[XlsxSheet | Skippe
         return
     try:
         with _workbook(found.path, limits) as workbook:
-            names = list(workbook.sheetnames)
+            # Chart sheets hold no cells: only worksheets are containers.
+            names = [sheet.title for sheet in workbook.worksheets]
     except SkipError as error:
         yield Skipped(found.name, error.code, error.params)
         return

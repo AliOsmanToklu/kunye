@@ -9,6 +9,7 @@ from pathlib import Path
 import openpyxl
 import openpyxl.xml
 import pytest
+from openpyxl.chart import BarChart, Reference
 
 from kunye import synthetic
 from kunye.limits import Limits
@@ -207,3 +208,21 @@ def test_openpyxl_without_defusedxml_is_refused(
     path = _book(tmp_path / "a.xlsx", {"Sayfa": [["Ad"]]})
     monkeypatch.setattr(openpyxl.xml, "DEFUSEDXML", False)
     assert _sheets(path) == [Skipped("a.xlsx", SkipCode.MISSING_EXTRA, {"extra": "xlsx"})]
+
+
+def test_chart_sheets_are_not_containers(tmp_path: Path) -> None:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = "Veri"
+    sheet.append(["Ad", "Yaş"])
+    sheet.append(["Ali", 30])
+    chart = BarChart()
+    chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+    workbook.create_chartsheet("Grafik").add_chart(chart)
+    path = tmp_path / "kitap.xlsx"
+    workbook.save(path)
+    found = FoundFile(path, "kitap.xlsx", ContainerKind.XLSX_SHEET, path.stat().st_size)
+    sheets = list(xlsx_sheets(found, Limits()))
+    assert all(isinstance(item, XlsxSheet) for item in sheets)
+    assert [item.name for item in sheets if isinstance(item, XlsxSheet)] == ["kitap.xlsx › Veri"]
