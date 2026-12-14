@@ -255,3 +255,27 @@ def test_jsonl_files_are_read(tmp_path: Path) -> None:
     (tmp_path / "olay.jsonl").write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
     container = _containers(scan([tmp_path]))["olay.jsonl"]
     assert (container.kind.value, container.rows_read) == ("jsonl", 2)
+
+
+def date_formatted_ids(root: Path) -> list[str]:
+    """Identity numbers stored as numbers in cells formatted as dates: openpyxl warns
+    about each one, quoting the value."""
+    rng = random.Random(41)
+    values = [synthetic.tckn(rng) for _ in range(10)]
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["TC Kimlik No"])
+    for row, value in enumerate(values, start=2):
+        sheet.cell(row=row, column=1, value=int(value)).number_format = "dd.mm.yyyy"
+    workbook.save(root / "tarihli.xlsx")
+    return values
+
+
+def test_parser_warnings_never_escape(tmp_path: Path, recwarn: pytest.WarningsRecorder) -> None:
+    date_formatted_ids(tmp_path)
+    report = scan([tmp_path])
+    assert [container.name for container in report.sources[0].containers] == [
+        "tarihli.xlsx › Sheet"
+    ]
+    assert len(recwarn) == 0

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -142,15 +143,21 @@ class _Scan:
         source = FileSource(root, location, options.limits, options.exclude)
         containers: list[ContainerResult] = []
         skipped: list[Skipped] = []
-        for item in source.items():
-            if isinstance(item, Skipped):
-                skipped.append(item)
-                continue
-            result = self.container(item)
-            if isinstance(result, Skipped):
-                skipped.append(result)
-            else:
-                containers.append(result)
+        with warnings.catch_warnings():
+            # A parser's warning can quote a cell (openpyxl: "the serial value <raw> is
+            # outside the limits for dates") and would reach stderr (T1). "ignore" also
+            # keeps the text out of the warning registry; other categories are left as
+            # they are, so a ResourceWarning still surfaces.
+            warnings.simplefilter("ignore", UserWarning)
+            for item in source.items():
+                if isinstance(item, Skipped):
+                    skipped.append(item)
+                    continue
+                result = self.container(item)
+                if isinstance(result, Skipped):
+                    skipped.append(result)
+                else:
+                    containers.append(result)
         partial = any(container.truncated for container in containers) or any(
             item.code not in _HARMLESS_SKIPS for item in skipped
         )

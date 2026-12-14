@@ -1,12 +1,16 @@
 """Design T1: no value read from the data reaches any output, whatever the options."""
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from kunye.cli import main
 from tests.test_samples import make_samples
+from tests.test_scan import date_formatted_ids
 
 
 @pytest.mark.parametrize(
@@ -32,3 +36,19 @@ def test_no_generated_value_reaches_any_output(
     forms = set(samples.values) | {form for form in digits if len(form) >= 6}
     assert "bozuk.json" in haystack  # the broken file was reached and reported
     assert not any(form in haystack for form in forms)  # no message: it would show the value
+
+
+def test_no_value_reaches_the_stderr_of_a_real_process(tmp_path: Path) -> None:
+    # In a real process, warnings reach stderr; under pytest they are captured.
+    values = date_formatted_ids(tmp_path)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
+    result = subprocess.run(
+        [sys.executable, "-m", "kunye", "scan", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert not any(value in result.stdout + result.stderr for value in values)
