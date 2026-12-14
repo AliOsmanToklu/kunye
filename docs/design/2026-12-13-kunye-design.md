@@ -507,7 +507,9 @@ machine; data the user exports from the tool and shares on purpose.
 ### 8.3 Limits (defaults)
 
 `Limits` is a frozen dataclass, like malware-static-analyzer's. When a limit stops work,
-the item is skipped or marked `truncated` in the report, with the limit's name.
+the item is skipped or marked `truncated` in the report, with the limit's name. Field
+names carry their unit; a table that hits a timeout is skipped as
+`timeout {limit: "statement_timeout_ms"}` (or `lock_timeout_ms`).
 
 | Limit | Default |
 |---|---|
@@ -520,7 +522,7 @@ the item is skipped or marked `truncated` in the report, with the limit's name.
 | `max_cell_chars` | 10 000 |
 | `max_json_depth` | 64 |
 | `sample_size` (`--sample-size`) | 1 000 rows per container (1–100 000) |
-| DB: `statement_timeout` / `lock_timeout` / `connect_timeout` / `max_tables` | 30 s / 2 s / 10 s / 1 000 |
+| DB: `statement_timeout_ms` / `lock_timeout_ms` / `connect_timeout_s` / `max_tables` (per database) | 30 000 / 2 000 / 10 / 1 000 |
 | S3: `max_objects` | 10 000 (object size uses the file limits) |
 
 ## 9. Output
@@ -541,7 +543,9 @@ SourceResult
   kind             files | sqlite | postgres | mysql | s3
   location         display-safe string (relative path, masked DSN, s3://bucket/prefix)
   status           ok | partial | failed
-  error            {code} | null
+  error            {code} | null   e.g. path_missing; phase 2 adds connection_failed,
+                                   auth_failed, read_error (the catalog could not be
+                                   read) and missing_extra (driver not installed)
   containers[]     ContainerResult
   skipped[]        {item, code, params}      e.g. {"eski.xls", "unsupported_type", {"ext": ".xls"}}
 
@@ -551,6 +555,8 @@ ContainerResult
   rows_read, rows_sampled, row_estimate
   truncated        null, or why only part was read: a limit's name
                    (max_rows_read, max_file_bytes, ...) or parse_error
+  first_rows       true when the sample is a table's first rows and the table was
+                   not read whole (phase 2; optional in the schema, default false)
   fields_scanned
   fields[]         FieldResult (only fields with a detection)
 
@@ -570,6 +576,11 @@ Detection
   estimated_records   exact when the container fit in the sample, else ratio × row_estimate
   samples[]        masked; empty with --no-samples
 ```
+
+Phase 2 adds two skip codes: `timeout {limit}` and `unsupported_column {type}`, whose
+item is `"<container> › <column>"`. An unsupported column is a harmless skip: it does
+not make the source `partial`. A container with `first_rows` is never `exact`, and the
+text report notes under its detections that the sample may not represent the table.
 
 JSON keys and enum values are English ASCII identifiers; display text comes from the
 catalog. Times are whole seconds in UTC (`2026-12-13T11:05:00Z`). The JSON report carries no
@@ -634,7 +645,13 @@ kunye --version
 - Sources may follow options (`kunye scan a --quiet b`): `scan` parses its arguments
   intermixed.
 - Phase 1 ships `--format text|json` and file and folder sources; a source written as a
-  URL is a usage error (2) that does not repeat it. `--output` is created with mode
+  URL is a usage error (2) that does not repeat it. Phase 2 adds SQLite files and
+  `--db-env`: positional sources are scanned first, then the databases in `--db-env`
+  order. A positional source with a database scheme gets its own message (the password
+  would stay in the shell history); an `--db-env` value that is not a variable name, an
+  unset or empty variable, a value that is not a supported database URL and a missing
+  driver extra are usage errors (2) that name the option by its position, never by its
+  value or the variable's name. `--output` is created with mode
   0600 (owner only) and must sit in an existing folder; `KUNYE_DEBUG=1` adds one
   "file:line, function" line per frame to an internal error, never its message.
 
@@ -645,7 +662,7 @@ kunye --version
 | 0 | Scan finished; nothing at or above `--fail-on` (or no `--fail-on`). |
 | 1 | `--fail-on` threshold reached. |
 | 2 | Usage or configuration error (bad option, missing environment variable, refused positional DSN, missing extra for a format). |
-| 3 | At least one source could not be read at all (connection failed, path missing). Files skipped inside a source do not count. |
+| 3 | At least one source could not be read at all (path missing, connection failed, login refused, catalog unreadable). Files and tables skipped inside a source do not count. |
 | 130 | Interrupted (Ctrl+C). |
 
 If several apply, 2 takes precedence over 3, and 3 over 1; the report still lists
@@ -713,7 +730,12 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 - `test` matrix: `ubuntu-latest` and `windows-latest` × Python 3.11, 3.12, 3.13, 3.14.
   `defaults.run.shell: bash` on every job, so a multi-line `run` fails on its first
   failing command on Windows too.
-- Phase 2 adds `test-db` with `postgres:17` and `mysql:8.4` service containers.
+- `test-db` (phase 2): `ubuntu-latest` × Python 3.11 and 3.14 with `postgres:17`,
+  `mysql:8.4` and `mariadb:11.4` service containers (health-checked, test-only
+  passwords). `KUNYE_TEST_POSTGRES_URL`, `KUNYE_TEST_MYSQL_URL` and
+  `KUNYE_TEST_MARIADB_URL` point the tests in `tests/db` at them; elsewhere those tests
+  skip. A last step fails the job if any of them was skipped. MariaDB runs so that the
+  `max_statement_time` branch of §12.2 is exercised.
 - Smoke test: `kunye --version` and a scan of generated samples.
 
 ### 10.4 Repository hygiene
@@ -726,7 +748,8 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
   `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL and
   TXT samples (and a legacy `.xls` that must be skipped) plus an `expected.json`
   manifest of every finding a scan must report; `tests/test_samples.py` holds the scan
-  to it. SQLite samples arrive with the SQLite source in phase 2.
+  to it. Since phase 2 it also writes a SQLite file, `crm.db`, with a binary column
+  that must be skipped.
 - No valid identity number, IBAN or card number, and no real-looking phone number, is
   written into a tracked file, even in tests; the repo-hygiene test (T11) enforces it
   over every file git would commit (`git ls-files --cached --others --exclude-standard`).
@@ -848,19 +871,125 @@ the full report.
 
 ### 12.2 Databases (phase 2)
 
-- **SQLite**: `file:…?mode=ro` URI, `PRAGMA query_only = ON`, a progress handler that
-  aborts at the deadline; sampling by random rowid ranges.
-- **PostgreSQL** (psycopg 3): `read_only` session, `SET LOCAL statement_timeout`,
-  `lock_timeout`; catalog from `information_schema.columns` outside system schemas;
-  `TABLESAMPLE SYSTEM (p) REPEATABLE (seed)` with `p` from `pg_class.reltuples`, plain
-  `LIMIT` for small tables or missing statistics; `left(col::text, 10000)`;
-  identifiers through `psycopg.sql.Identifier`; row estimate from `reltuples`.
-- **MySQL / MariaDB** (PyMySQL): `START TRANSACTION READ ONLY`; `MAX_EXECUTION_TIME`
-  (MySQL) or `max_statement_time` (MariaDB), chosen from the server version; random
-  primary-key ranges when the key is an integer, otherwise `LIMIT` from the start
-  (flagged in the report as a less representative sample); backtick quoting;
-  `TABLE_ROWS` as the estimate.
-- Binary, spatial and large-object columns are skipped and listed.
+A database is a source whose containers are tables. Only tables are read: views,
+materialized views, foreign tables, SQLite virtual tables and PostgreSQL partitioned
+parents (relkind `p`) are not; leaf partitions are ordinary tables and are. Container
+names are `schema.table` (PostgreSQL, MySQL) and `<file> › <table>` (SQLite, like XLSX
+sheets). Kunye sends `SELECT` and its session settings only: no DDL, no DML, no
+temporary tables. Values are bound; identifiers pass through the dialect's quoting only
+(`psycopg.sql.Identifier`, `quote_mysql`, `quote_sqlite`); cells are cut in SQL to
+`max_cell_chars + 1` characters. Binary, spatial and large-object columns are skipped
+as `unsupported_column {type}`. Driver modules are imported on demand, so the core has
+no dependency; a missing driver is `missing_extra`.
+
+**Sampling** (`sources/tables.py`, shared). Each dialect gives an estimate, the first
+rows, and a spread sample when it can.
+
+- When the estimate is missing or at most `sample_size`, the first `sample_size + 1`
+  rows are read; if they fit, the table was read whole and its counts are exact.
+- Otherwise the spread sample is taken and cut to `sample_size`. If it comes back
+  short and the table turns out to fit in `sample_size + 1` rows, the table was read
+  whole after all.
+- A table without a spread (no integer key, no statistics, SQLite `WITHOUT ROWID`)
+  gives its first rows, flagged `first_rows`.
+- Key ranges: up to 10 starts between the lowest and highest key, picked by
+  `sampling.pick` seeded with the table name, each reading the next
+  `⌈sample_size / 10⌉` rows from its start. A range starts after the last key of the
+  one before, the walk stops past the highest key, and a short sample is topped up
+  from the keys before the first range. The sample never exceeds `sample_size`, never
+  holds a row twice, and is the same on every scan.
+
+**SQLite.**
+
+- Recognised by its 16-byte header (`SQLite format 3\0`), checked only for files with
+  no extension or with `.db .sqlite .sqlite3 .db3 .s3db .sl3`, so a tree of unrelated
+  files is not opened file by file. A `.db` that is not SQLite stays
+  `unsupported_type`.
+- A file given directly makes a `sqlite` source; one found in a folder is part of the
+  `files` source.
+- Opened as a `file:…?mode=ro` URI with `PRAGMA query_only = ON` and a busy timeout of
+  `lock_timeout_ms`. A progress handler, checked every 1 000 VM steps, aborts a
+  statement at its deadline.
+- Tables from `sqlite_master` (not `sqlite_%`, not virtual); columns from
+  `pragma_table_info`, a declared type containing `BLOB` skipped. Values are selected
+  as `substr` of text, with blobs as NULL.
+- Sampled by rowid ranges, through an alias (`rowid`, `_rowid_`, `oid`) no column
+  hides.
+
+**PostgreSQL** (psycopg 3).
+
+- The connection is `read_only` (every transaction it begins is `READ ONLY`), named
+  `kunye`, with `connect_timeout_s`.
+- Each transaction first runs `set_config('statement_timeout', …, true)` and
+  `set_config('lock_timeout', …, true)`, the transaction-local `SET LOCAL`.
+- Tables from `pg_class` (relkind `r`, with `reltuples` and `relpages`) outside
+  `pg_catalog`, `information_schema`, `pg_toast*` and `pg_temp*`; columns from
+  `information_schema.columns` in one query. `bytea`, `geometry`, `geography`,
+  `raster`, `lo` and arrays of them are skipped.
+- Values are read as `left(col::text, N + 1)`.
+- A table with statistics (`reltuples > 0`) is sampled with
+  `TABLESAMPLE SYSTEM (p) REPEATABLE (seed)`:
+  - `p = min(100, max(300 · n / reltuples, 100 · 10 / relpages))`: about three times
+    the sample, and at least ten blocks, so that a small share of a small table does
+    not come back empty;
+  - the seed is a BLAKE2b hash of the table's name;
+  - the sampled rows are ordered by `md5(ctid::text)` before the `LIMIT`, so the sample
+    spans the sampled blocks rather than being one block's neighbours.
+
+  A table never analysed gives its first rows, flagged.
+- URL query parameters go to libpq unchanged (`sslmode` defaults to `prefer`).
+- Errors become codes:
+  - `QueryCanceled` → `timeout` (statement);
+  - `LockNotAvailable` → `timeout` (lock);
+  - `InsufficientPrivilege` → `permission_denied`;
+  - `UndefinedTable` → `not_found` (dropped since the catalog was read).
+
+  A refused login is `auth_failed`. libpq gives no SQLSTATE for it, so it is
+  recognised by `needs_password` or libpq's message.
+
+**MySQL / MariaDB** (PyMySQL).
+
+- An autocommit connection with `connect_timeout_s`, read and write timeouts of the
+  statement timeout plus the connect timeout, `utf8mb4` and `local_infile` off.
+- The session's limits are set once, chosen from `VERSION()`:
+  - `max_statement_time` (MariaDB, seconds) or `max_execution_time` (MySQL, ms);
+  - `innodb_lock_wait_timeout` and `lock_wait_timeout` at the lock timeout in whole
+    seconds (at least 1).
+
+  Both statement limits also interrupt a metadata-lock wait.
+- Every read runs in `START TRANSACTION READ ONLY`.
+- Tables come from `information_schema.TABLES`:
+  - types `BASE TABLE` and MariaDB's `SYSTEM VERSIONED`;
+  - outside `mysql`, `information_schema`, `performance_schema` and `sys`;
+  - only the URL's database when it names one;
+  - `TABLE_ROWS` is the estimate.
+- Binary, blob and spatial types are skipped. Values are read as
+  ``LEFT(CAST(`c` AS CHAR), N + 1)``; identifiers are quoted with backticks.
+- A single-column integer primary key gives key ranges; its MIN/MAX and every range
+  run in one transaction. Any other table gives its first rows (in key order when it
+  has a key), flagged.
+- Errors become codes:
+  - 3024 and 1969 → `timeout` (statement);
+  - 1205 → `timeout` (lock);
+  - 1142 and 1143 → `permission_denied`;
+  - 1146 → `not_found`;
+  - 1044 and 1045 at login → `auth_failed`.
+- TLS follows the `mysql` client's parameters: `ssl-mode=DISABLED|REQUIRED|VERIFY_CA|VERIFY_IDENTITY` and
+  `ssl-ca`, and no other query parameter is accepted. Kunye builds the `SSLContext`.
+  Without `ssl-mode`, PyMySQL's own default applies; it depends on its version (1.2
+  tries TLS without verifying the certificate), and both READMEs say so.
+
+**DSNs** (`sources/dsn.py`). A URL's password lives only in `Dsn.url`
+(`field(repr=False)`), which goes to the driver with its user and password
+re-encoded. A location shows the scheme, user, host, port and database, with the
+password as `***` and without the query string or fragment. A URL with `@` outside its
+authority is refused. Connection and catalog failures fail the source:
+- `connection_failed`, which also covers a URL that does not parse;
+- `auth_failed`;
+- `read_error`.
+
+Table failures skip the table, and the source is `partial`. Driver messages, which can
+quote a DSN or SQL, are never shown.
 
 ### 12.3 S3 (phase 3)
 
@@ -909,6 +1038,15 @@ phases 2 and 3.
   is reported as such; the sample never exceeds `sample_size`; no password appears in
   any output.
 - CI service containers for PostgreSQL and MySQL.
+- **Exit met locally on 2026-12-14**, released as `0.2.0`, with MariaDB as a third
+  CI service. Tests against PostgreSQL 17, MySQL 8.4 and MariaDB 11.4 prove that:
+  - a write inside the scan session fails;
+  - a held lock and a slow statement hit their timeouts and are reported as such;
+  - the sample never exceeds `sample_size`;
+  - no password reaches any output, the command line included.
+
+  The samples (now with `crm.db`) give exactly the findings of their `expected.json`.
+  The CI jobs on the pushed branch wait for the owner's go-ahead to push.
 
 **Phase 3: reports and S3** (`phase-3/reports-s3`)
 - HTML and PDF reports; inventory CSV and XLSX (§11.2); comparison of two JSON reports

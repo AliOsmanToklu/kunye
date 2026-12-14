@@ -8,8 +8,8 @@ roughly how many records, and how sure the finding is. It runs on your own machi
 network. Nothing it reads leaves the organisation, and its reports never contain the
 values themselves.
 
-> **Status: 0.1.0.** Künye scans files and folders. Databases arrive with 0.2.0; HTML,
-> PDF, CSV and XLSX reports come after that.
+> **Status: 0.2.0.** Künye scans files and folders, SQLite files, and PostgreSQL, MySQL
+> and MariaDB databases. HTML, PDF, CSV and XLSX reports come next.
 
 ## What it detects
 
@@ -29,8 +29,7 @@ finding carries a confidence level (high, medium, low) and the reason for it.
 
 ## Privacy principles
 
-These are the rules Künye is built to. Those about files and reports apply from 0.1.0;
-those about databases and connections take effect with 0.2.0.
+These are the rules Künye is built to.
 
 - Reports show locations, counts, ratios, confidence and **masked** samples
   (`12*******90`); at most four characters of a value are ever visible.
@@ -45,11 +44,13 @@ those about databases and connections take effect with 0.2.0.
 - Künye writes nothing but that report. It never follows a symbolic link and never
   opens a cloud file that is not on the disk, since that would start a download.
 - No cache and no temporary files; values are held in memory only as long as needed.
-- Databases are read in read-only transactions with a statement timeout and sampling,
-  never by fetching whole tables.
-- Credentials come from environment variables only, never from command-line arguments,
-  which would stay in the shell history. Connection strings are logged with the
-  password masked.
+- Databases are read in read-only transactions with statement and lock timeouts and
+  sampling, never by fetching whole tables. Künye sends nothing but `SELECT` and its
+  own session settings.
+- Database URLs, which carry passwords, come from environment variables only
+  (`--db-env`), never from command-line arguments, which would stay in the shell
+  history. Every output shows a URL with its password as `***` and without its query
+  string; driver error messages, which can quote a URL or SQL, are never shown.
 - No network calls other than to your own databases and your own S3 buckets.
 
 ## Not legal advice
@@ -66,21 +67,27 @@ pip install "kunye[xlsx]"     # the xlsx extra reads Excel workbooks
 kunye scan klasor/
 kunye scan klasor/ ortak/musteriler.csv --format json --output rapor.json
 kunye scan klasor/ --fail-on high --quiet    # in CI: exit code 1 on a high finding
+kunye scan uygulama/veri.db                  # a SQLite file
+
+pip install "kunye[postgres]"  # or kunye[mysql], or kunye[all] for every extra
+export KUNYE_CRM="postgresql://kunye_okur:PAROLA@db.example.local/crm"
+kunye scan --db-env KUNYE_CRM --format json --output crm.json
 ```
 
 | Option | Meaning |
 |---|---|
-| `SOURCE ...` | Files or folders to scan; folders are walked recursively. |
+| `SOURCE ...` | Files or folders to scan, SQLite files included; folders are walked recursively. |
+| `--db-env VARIABLE` | The name of an environment variable holding a database URL; repeatable. Databases are scanned after the files and folders. |
 | `--format text\|json` | The report format: Turkish text (default) or JSON (`schemas/report.v1.json`). |
 | `--output FILE` | Write the report to FILE instead of the screen. |
-| `--sample-size N` | Rows examined per file or sheet, 1–100,000 (default 1,000). |
+| `--sample-size N` | Rows examined per file, sheet or table, 1–100,000 (default 1,000). |
 | `--no-samples` | Leave masked samples out of the report. |
 | `--fail-on high\|medium\|low` | Exit with code 1 when a finding at or above this confidence exists. |
 | `--exclude PATTERN` | Skip files and folders matching this glob; repeatable. `.git`, `.hg` and `.svn` are always skipped. |
 | `--quiet` | No progress messages. |
 
-The command's messages and reports are in Turkish. Planned: database sources through
-`--db-env VARIABLE` (0.2.0), and HTML, PDF, CSV and XLSX reports.
+The command's messages and reports are in Turkish. Planned: HTML, PDF, CSV and XLSX
+reports.
 
 ## Supported files
 
@@ -91,6 +98,7 @@ The command's messages and reports are in Turkish. Planned: database sources thr
 | JSON | `.json` | nested keys become paths such as `$.musteri.eposta` |
 | JSON Lines | `.jsonl`, `.ndjson` | one object per line |
 | Excel | `.xlsx`, `.xlsm` | each sheet on its own; needs the `xlsx` extra |
+| SQLite | no extension, `.db`, `.sqlite`, `.sqlite3`, `.db3`, `.s3db`, `.sl3` | recognised by its header, not its name; each table on its own (see Databases) |
 
 Text is read as UTF-8, or as UTF-16 or UTF-32 when the file starts with a byte order
 mark (PowerShell and Notepad's "Unicode" write UTF-16), otherwise as Windows-1254, the
@@ -107,14 +115,74 @@ nested 64 levels deep; 100,000 files and 64 folder levels per source; 1,000 fiel
 file or sheet; 10,000 characters per cell. A file that hits a row, field or cell limit
 or a line it cannot parse is reported as read in part.
 
+## Databases
+
+| Database | URL | Extra |
+|---|---|---|
+| SQLite | a file path, given directly or found in a folder | none |
+| PostgreSQL | `postgresql://user:password@host:5432/database` (or `postgres://`) | `postgres` (psycopg) |
+| MySQL, MariaDB | `mysql://user:password@host:3306/database` (or `mariadb://`) | `mysql` (PyMySQL) |
+
+Put the URL in an environment variable and pass the variable's name with `--db-env`;
+a URL given as an argument is refused, because the shell history would keep the
+password. Percent-encode special characters in the password (`@` as `%40`). A MySQL URL
+without a database scans every schema except the system ones; a PostgreSQL URL scans
+every schema of its database except `pg_catalog`, `information_schema` and the
+temporary and TOAST schemas.
+
+Give Künye a user that can only read. It opens read-only sessions anyway, but a
+read-only user is the guarantee:
+
+```sql
+-- PostgreSQL 14 or newer: read every table of the database
+CREATE ROLE kunye_okur LOGIN PASSWORD '…';
+GRANT pg_read_all_data TO kunye_okur;
+-- or per schema
+GRANT USAGE ON SCHEMA public TO kunye_okur;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO kunye_okur;
+
+-- MySQL and MariaDB
+CREATE USER 'kunye_okur'@'%' IDENTIFIED BY '…';
+GRANT SELECT ON crm.* TO 'kunye_okur'@'%';
+```
+
+How tables are read:
+
+- Every query runs in a read-only transaction whose statement timeout (30 seconds) and
+  lock timeout (2 seconds) are set before its first query. The connection itself
+  times out after 10 seconds. Up to 1,000 tables are read per database.
+- Only tables: views, materialized views, foreign tables and SQLite virtual tables are
+  not read. A partitioned PostgreSQL table is read through its partitions.
+- Values are cut to 10,000 characters by the database, so a huge value never crosses
+  the network whole. Binary and spatial columns (`bytea`, `BLOB`, `VARBINARY`,
+  `geometry`, …) are skipped and listed.
+- Large tables are sampled: PostgreSQL with `TABLESAMPLE SYSTEM … REPEATABLE` when the
+  table has statistics (`ANALYZE`), MySQL and MariaDB by ranges of a single-column
+  integer primary key, SQLite by ranges of its rowid. A table without these is sampled
+  from its first rows, and the report says so: such a sample may not represent the
+  whole table.
+- A table that times out, is locked, is dropped during the scan or cannot be read
+  without a permission is skipped and listed, and the scan goes on (the source is
+  reported as read in part). A database that cannot be reached, refuses the login or
+  whose table list cannot be read is reported as failed (`connection_failed`,
+  `auth_failed`, `read_error`).
+
+TLS. PostgreSQL URL parameters go to libpq unchanged: `sslmode` defaults to `prefer`;
+use `?sslmode=verify-full&sslrootcert=/path/ca.pem` for a verified connection. MySQL
+URLs accept the parameters of the `mysql` client and no others:
+`?ssl-mode=DISABLED|REQUIRED|VERIFY_CA|VERIFY_IDENTITY&ssl-ca=/path/ca.pem`. Without
+`ssl-mode`, PyMySQL's own default applies, which depends on its version (1.2 tries TLS
+without verifying the certificate); use `ssl-mode=VERIFY_IDENTITY` with `ssl-ca` for a
+verified connection.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Scan finished; nothing at or above `--fail-on` (or no `--fail-on`). |
 | 1 | `--fail-on` threshold reached. |
-| 2 | Usage or configuration error (bad option, missing environment variable, a database URL given as an argument, missing extra for a format). |
-| 3 | At least one source could not be read at all (connection failed, path missing), or an unexpected error stopped Künye. Files skipped inside a source do not count. |
+| 2 | Usage or configuration error (bad option, a `--db-env` variable that is not set or holds no database URL, a database URL given as an argument, a missing extra for a database driver). |
+| 3 | At least one source could not be read at all (path missing, connection failed, login refused, table list unreadable), or an unexpected error stopped Künye. Files and tables skipped inside a source do not count. |
 | 130 | Interrupted (Ctrl+C). |
 
 If several apply, 2 takes precedence over 3, and 3 over 1; the report still lists
@@ -146,10 +214,26 @@ python scripts/make_samples.py --seed 1 --out samples
 kunye scan samples
 ```
 
-`samples/` is git-ignored. Its `expected.json` lists every finding a scan must report,
-and `tests/test_samples.py` holds the scan to it. The classification benchmark of the
-design document (§7.5, field-level precision and recall on a synthetic corpus) runs
+`samples/` is git-ignored (it holds a SQLite file, `crm.db`, too). Its `expected.json`
+lists every finding a scan must report, and `tests/test_samples.py` holds the scan to
+it. The classification benchmark of the design document (§7.5, field-level precision and recall on a synthetic corpus) runs
 with the tests: `pytest tests/test_benchmark.py`.
+
+The tests in `tests/db` need PostgreSQL, MySQL and MariaDB servers on this machine; they
+are skipped unless their URLs are set, and refuse any host but `127.0.0.1`, `::1` and
+`localhost`. With Docker:
+
+```
+docker run -d --name kunye-pg -e POSTGRES_PASSWORD=kunye-local -p 127.0.0.1:55432:5432 postgres:17
+docker run -d --name kunye-my -e MYSQL_ROOT_PASSWORD=kunye-local -p 127.0.0.1:53306:3306 mysql:8.4
+docker run -d --name kunye-maria -e MARIADB_ROOT_PASSWORD=kunye-local -p 127.0.0.1:53307:3306 mariadb:11.4
+export KUNYE_TEST_POSTGRES_URL=postgresql://postgres:kunye-local@127.0.0.1:55432/postgres
+export KUNYE_TEST_MYSQL_URL=mysql://root:kunye-local@127.0.0.1:53306/
+export KUNYE_TEST_MARIADB_URL=mariadb://root:kunye-local@127.0.0.1:53307/
+pytest tests/db
+```
+
+CI runs them against the same three servers.
 
 Test data is generated at run time from seeded generators (`kunye.synthetic`). Never
 commit real personal data, and never commit a checksum-valid identity number, IBAN or

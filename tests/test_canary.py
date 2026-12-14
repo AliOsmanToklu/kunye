@@ -3,14 +3,17 @@
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from kunye.cli import main
 from kunye.detectors import DataType, Validity, get
+from kunye.sources.sqlite import quote_sqlite
 from tests.test_samples import make_samples
 from tests.test_scan import date_formatted_ids
 
@@ -38,6 +41,16 @@ def test_no_generated_value_reaches_any_output(
     (data / ids[1] / "not.txt").write_text("merhaba\n", encoding="utf-8")
     people = {value: {"ad": "Ali"} for value in ids[2:]}
     (data / "harita.json").write_text(json.dumps({"kisiler": people}), encoding="utf-8")
+    # A SQLite file whose table is named after an identity number and whose column is
+    # named after an e-mail address, with values in its cells.
+    email = get(DataType.EMAIL)
+    address = sorted(v for v in samples.values if email.validate(v) is Validity.VALID)[0]
+    with closing(sqlite3.connect(data / "adlar.db")) as database:
+        table, column = quote_sqlite(ids[0]), quote_sqlite(address)
+        database.execute(f"CREATE TABLE {table} ({column} TEXT, telefon TEXT)")
+        cells = [(value, value) for value in sorted(samples.values)[:50]]
+        database.executemany(f"INSERT INTO {table} VALUES (?, ?)", cells)
+        database.commit()
     out = tmp_path / "rapor.txt"
     main(["scan", str(data), "--output", str(out), *args])
     main(["scan", str(data), *args])  # the stdout variant
@@ -46,6 +59,7 @@ def test_no_generated_value_reaches_any_output(
     digits = {re.sub("[^0-9]", "", value) for value in samples.values}
     forms = set(samples.values) | {form for form in digits if len(form) >= 6}
     assert "bozuk.json" in haystack  # the broken file was reached and reported
+    assert "adlar.db" in haystack  # and the database, by its masked table name
     assert not any(form in haystack for form in forms)  # no message: it would show the value
 
 
