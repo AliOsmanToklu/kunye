@@ -49,7 +49,7 @@ EMAIL_MEDIUM_RATIO = 0.20
 PHONE_FORMATTED_SHARE = 0.50
 PHONE_MEDIUM_VALIDITY = 0.80
 PLATE_HIGH_VALIDITY = 0.80
-PLATE_MEDIUM_VALIDITY = 0.90
+PLATE_MEDIUM_VALIDITY = 0.80  # measured: 0.90 missed plate columns 40 % empty (§7.5)
 PLATE_MIN_DIVERSITY = 0.50
 LOW_DIVERSITY = 0.20
 LOW_DIVERSITY_MIN_VALID = 20
@@ -215,9 +215,10 @@ def classify_structured(
     if stats.placeholders:
         reasons.append(Reason(ReasonCode.PLACEHOLDERS, {"count": stats.placeholders}))
     # The adjustments lower a level by one and never remove a detection: below low the
-    # reason would explain a level the report does not show.
-    if contrary and level in _LOWER:
-        level = _LOWER[level]
+    # reason would explain a level the report does not show. A contrary name lowers high
+    # only: when at least half the values validate, a name cannot make them chance.
+    if contrary and level is Confidence.HIGH:
+        level = Confidence.MEDIUM
         reasons.append(Reason(ReasonCode.CONTRARY_NAME, {}))
     if not hint and d < LOW_DIVERSITY and valid >= LOW_DIVERSITY_MIN_VALID and level in _LOWER:
         level = _LOWER[level]

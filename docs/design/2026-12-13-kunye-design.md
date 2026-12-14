@@ -322,18 +322,24 @@ neither share: a column of IBANs printed in groups of four is 32 characters with
 but it is data, not prose. Otherwise it is **structured** and the table below applies.
 A field is judged by one rule set only: applying the free-text rules to an
 order-number column would turn its 1 % chance passes into detections. Thresholds are named constants in
-`classify.py`; the values are the initial proposal, fixed in phase 1 by the benchmark
-(§7.5) and changed only together with this document.
+`classify.py`, fixed in phase 1 by the benchmark (§7.5, 2026-12-14) and changed only
+together with this document.
 
-| Constant | Initial value |
+| Constant | Value |
 |---|---|
 | `MIN_VALID` (evidence needed above "low") | 5 |
 | `HIGH_VALIDITY` | 0.90 |
 | `MEDIUM_VALIDITY` | 0.50 |
 | `MIN_RATIO` (for "high") | 0.50 |
-| `LOW_DIVERSITY` | 0.20 |
+| `HINT_MIN_VALIDITY` | 0.30 |
+| `MIXED_MIN_VALID`, `MIXED_FACTOR` | 3, 10 |
+| `EMAIL_MEDIUM_RATIO` | 0.20 |
+| `PHONE_FORMATTED_SHARE`, `PHONE_MEDIUM_VALIDITY` | 0.50, 0.80 |
+| `PLATE_HIGH_VALIDITY`, `PLATE_MEDIUM_VALIDITY`, `PLATE_MIN_DIVERSITY` | 0.80, 0.80 (was 0.90), 0.50 |
+| `LOW_DIVERSITY`, `LOW_DIVERSITY_MIN_VALID` | 0.20, 20 |
+| `FREE_TEXT_SHARE`, `PROSE_MIN_LENGTH` (mode) | 0.30, 30 characters |
 | `CONTEXT_WINDOW` (free text) | 40 characters |
-| `TEXT_MIN_CONFIRMED` | 3 |
+| `TEXT_MIN_CONFIRMED`, `TEXT_MIN_PROBABLE`, `TEXT_MIN_VALID_SHARE` | 3, 3, 0.50 |
 
 **Checksum types (TCKN, IBAN, card)**
 
@@ -353,13 +359,15 @@ order-number column would turn its 1 % chance passes into detections. Thresholds
 `formatted ≥ 50 %`); **medium** `v ≥ 0.80`, `r ≥ 0.50`, `valid ≥ 5` (bare 10-digit
 numbers without a hint); **low** name hint.
 
-**Plate**: **high** positive hint, `v ≥ 0.80`, `r ≥ 0.50`; **medium** `v ≥ 0.90`,
+**Plate**: **high** positive hint, `v ≥ 0.80`, `r ≥ 0.50`; **medium** `v ≥ 0.80`,
 `r ≥ 0.50`, `valid ≥ 5`, `d ≥ 0.50` (no hint: product codes can look like plates);
 **low** name hint.
 
 **Adjustments**, applied after the table:
 
-- Contrary name hint: down one level (never below low).
+- Contrary name hint: high becomes medium; medium and low stay. When at least half the
+  values validate, a name cannot make them a coincidence (set by the benchmark: lowering
+  medium too lost every `ref_` column).
 - No positive hint and `d < 0.20` with `valid ≥ 20`: down one level, never below low
   ("the same few values repeat: test or default data?"). An adjustment never removes a
   detection, and its reason is given only when it lowered the level.
@@ -433,6 +441,34 @@ which counts as negative.
 The test prints a per-type precision/recall table (numbers only). Phase 1 runs the
 benchmark, sets the final thresholds, and records both the thresholds and the measured
 scores in this section.
+
+**Measured** (2026-12-14, seed 2026; `kunye.corpus`: 108 positive columns, 50 decoy
+columns, 15 free-text columns of 30 notes). With the initial values, recall was 0.889 for
+tckn, iban, phone and card (the `ref_` columns at 40 % empty fell from medium to low) and
+0.556 for plate (also the neutral columns at 40 % empty: `v = 0.80` against 0.90); overall
+recall 0.852. Two rule changes followed: a contrary name lowers high only, and
+`PLATE_MEDIUM_VALIDITY` is 0.80. Final scores:
+
+| Type | Precision | Recall | TP | FP | FN |
+|---|---|---|---|---|---|
+| tckn | 1.000 | 1.000 | 18 | 0 | 0 |
+| iban | 1.000 | 1.000 | 18 | 0 | 0 |
+| phone | 1.000 | 1.000 | 18 | 0 | 0 |
+| email | 1.000 | 1.000 | 18 | 0 | 0 |
+| plate | 1.000 | 1.000 | 18 | 0 | 0 |
+| card | 1.000 | 1.000 | 18 | 0 | 0 |
+| all | 1.000 | 1.000 | 108 | 0 | 0 |
+
+High-confidence detections on decoys: 0. Of the 50 decoy columns, 44 give no detection and
+6 give low (`tc_no` holding order numbers, `eposta` holding `example.com` addresses, `tc`
+holding placeholder numbers: name only). Free text: precision of confirmed candidates
+1.000 (210 confirmed). Notes with a context word come out high for every type; without
+one, tckn, iban, phone and card come out medium, e-mail high, and plates are not
+reported (a plate needs a context word); order and tracking notes give nothing.
+
+The corpus is synthetic: perfect scores mean the rules separate what the generator
+makes, not that real data will score the same. Real exports add noise the generator does
+not (mixed columns, legacy formats); the corpus grows when such cases are found.
 
 ## 8. Threat model
 

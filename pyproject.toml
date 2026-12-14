@@ -96,6 +96,7 @@ ignore = [
 "tests/**" = ["S101", "S311", "S603", "S607"]
 # synthetic test data: non-cryptographic randomness is the point
 "src/kunye/synthetic.py" = ["S311"]
+"src/kunye/corpus.py" = ["S311"]
 
 [tool.mypy]
 strict = true
