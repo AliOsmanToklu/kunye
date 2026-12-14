@@ -1,4 +1,9 @@
-"""Command-line front end. Every message comes from the catalog (:mod:`kunye.i18n`)."""
+"""Command-line front end. Every message comes from the catalog (:mod:`kunye.i18n`).
+
+Nothing the user typed is repeated in an error: an argument may be a password pasted in
+the wrong place (design §8.2 T1). A crash prints the exception's type only, never its
+message, which could quote data.
+"""
 
 from __future__ import annotations
 
@@ -6,12 +11,17 @@ import argparse
 import codecs
 import enum
 import io
+import os
 import sys
+import traceback
 from collections.abc import Iterable, Sequence
 from typing import NoReturn
 
 from kunye import __version__
-from kunye.i18n import t
+from kunye.i18n import number, t
+from kunye.models import Confidence, ScanReport, SourceStatus
+from kunye.report import display, render_json, render_text
+from kunye.scan import MAX_SAMPLE_SIZE, ScanOptions, scan
 
 
 class ExitCode(enum.IntEnum):
@@ -20,7 +30,7 @@ class ExitCode(enum.IntEnum):
     OK = 0
     THRESHOLD = 1  # --fail-on threshold reached
     USAGE = 2  # bad option, missing environment variable, refused input
-    SOURCE_ERROR = 3  # a source could not be read at all
+    SOURCE_ERROR = 3  # a source could not be read at all, or an unexpected error
     INTERRUPTED = 130  # Ctrl+C
 
 
@@ -39,12 +49,25 @@ class _HelpFormatter(argparse.HelpFormatter):
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        # argparse's own detail message stays English; the frame around it is ours.
+        # argparse's messages quote the offending value; only an option's name is kept.
+        prefix = "argument -"
+        if message.startswith(prefix) and ": " in message:
+            option = message[len("argument ") : message.index(": ")]
+            text = t("cli.bad_option", option=display(option))
+        else:
+            text = t("cli.bad_usage")
         self.print_usage(sys.stderr)
-        self.exit(ExitCode.USAGE, t("cli.error", message=message) + "\n")
+        self.exit(ExitCode.USAGE, t("cli.error", message=text) + "\n")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _sample_size(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= MAX_SAMPLE_SIZE:
+        raise argparse.ArgumentTypeError("out of range")  # replaced by cli.bad_option
+    return value
+
+
+def _parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     parser = _Parser(
         prog="kunye",
         description=t("cli.description"),
@@ -59,7 +82,65 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"kunye {__version__}",
         help=t("cli.version_help"),
     )
-    return parser
+    commands = parser.add_subparsers(title=t("cli.commands_title"), dest="command")
+    scan_parser = commands.add_parser(
+        "scan",
+        help=t("cli.scan.help"),
+        description=t("cli.scan.help"),
+        formatter_class=_HelpFormatter,
+        add_help=False,
+    )
+    sources = scan_parser.add_argument_group(t("cli.sources_title"))
+    sources.add_argument(
+        "sources",
+        nargs="*",
+        metavar=t("cli.scan.source_metavar"),
+        help=t("cli.scan.sources_help"),
+    )
+    scan_options = scan_parser.add_argument_group(t("cli.options_title"))
+    scan_options.add_argument("-h", "--help", action="help", help=t("cli.help_help"))
+    scan_options.add_argument(
+        "--format", choices=("text", "json"), default="text", help=t("cli.scan.format_help")
+    )
+    scan_options.add_argument(
+        "--output", metavar=t("cli.scan.output_metavar"), help=t("cli.scan.output_help")
+    )
+    scan_options.add_argument(
+        "--sample-size",
+        type=_sample_size,
+        default=ScanOptions().sample_size,
+        metavar="N",
+        help=t("cli.scan.sample_size_help"),
+    )
+    scan_options.add_argument(
+        "--no-samples", action="store_true", help=t("cli.scan.no_samples_help")
+    )
+    scan_options.add_argument(
+        "--fail-on", choices=[level.value for level in Confidence], help=t("cli.scan.fail_on_help")
+    )
+    scan_options.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar=t("cli.scan.exclude_metavar"),
+        help=t("cli.scan.exclude_help"),
+    )
+    scan_options.add_argument("--quiet", action="store_true", help=t("cli.scan.quiet_help"))
+    scan_parser.usage = _fixed_usage(scan_parser)
+    return parser, scan_parser
+
+
+def _fixed_usage(parser: argparse.ArgumentParser) -> str:
+    """The parser's usage line without its prefix, wrapped for the Turkish prefix.
+
+    Python 3.11's parse_known_intermixed_args replaces a missing usage with
+    ``format_usage()[7:]``, which assumes the English "usage: " and would leave part of
+    "kullanım: " behind; a usage set here is used as it is.
+    """
+    formatter = parser.formatter_class(prog=parser.prog)
+    formatter.add_usage(None, parser._actions, parser._mutually_exclusive_groups)
+    text = formatter.format_help().strip()
+    return text.removeprefix(t("cli.usage_prefix")).replace("%", "%%")
 
 
 def _utf8_output() -> None:
@@ -70,13 +151,123 @@ def _utf8_output() -> None:
             stream.reconfigure(encoding="utf-8")
 
 
+def shown_argument(token: str) -> str:
+    """How an unrecognised argument is named in an error: a long option by its name
+    before "=", a short option by its letter (its value may follow it directly, as in
+    ``-pPASSWORD``), anything else not at all."""
+    if token.startswith("--"):
+        return display(token.split("=", 1)[0])
+    if token.startswith("-"):
+        return display(token[:2])
+    return "…"
+
+
+def _usage_error(parser: argparse.ArgumentParser, message: str) -> int:
+    parser.print_usage(sys.stderr)
+    print(t("cli.error", message=message), file=sys.stderr)
+    return ExitCode.USAGE
+
+
+def _progress(message: str, quiet: bool) -> None:
+    if not quiet:
+        print(message, file=sys.stderr)
+
+
+def _write(path: str, text: str) -> None:
+    """Write the report readable by its owner only (it says where personal data is)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+    with open(os.open(path, flags, 0o600), "w", encoding="utf-8", newline="\n") as stream:
+        if sys.platform != "win32":
+            os.fchmod(stream.fileno(), 0o600)  # O_CREAT's mode does not apply to an old file
+        stream.write(text)
+
+
+def _exit_code(report: ScanReport, fail_on: str | None) -> int:
+    if any(source.status is SourceStatus.FAILED for source in report.sources):
+        return ExitCode.SOURCE_ERROR
+    if fail_on is not None:
+        threshold = Confidence(fail_on).rank
+        found = report.summary.detections
+        if any(count for level, count in found.items() if level.rank >= threshold):
+            return ExitCode.THRESHOLD
+    return ExitCode.OK
+
+
+def _scan(args: argparse.Namespace) -> int:
+    quiet: bool = args.quiet
+    options = ScanOptions(
+        sample_size=args.sample_size,
+        include_samples=not args.no_samples,
+        exclude=tuple(args.exclude),
+        on_source=lambda location: _progress(t("cli.scanning", location=display(location)), quiet),
+    )
+    report = scan(args.sources, options)
+    text = render_json(report) if args.format == "json" else render_text(report)
+    summary = report.summary
+    done = t(
+        "cli.done",
+        containers=number(summary.containers),
+        fields=number(summary.fields_scanned),
+        found=number(sum(summary.detections.values())),
+    )
+    _progress(done, quiet)
+    try:
+        if args.output is None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        else:
+            _write(args.output, text)
+    except OSError as error:
+        print(t("cli.output_error", error=type(error).__name__), file=sys.stderr)
+        return ExitCode.USAGE
+    if args.output is not None:
+        _progress(t("cli.written", path=display(args.output)), quiet)
+    return _exit_code(report, args.fail_on)
+
+
+def _internal_error(error: Exception) -> int:
+    print(t("cli.internal_error", error=type(error).__name__), file=sys.stderr)
+    if os.environ.get("KUNYE_DEBUG") == "1":
+        for frame in traceback.extract_tb(error.__traceback__):
+            line = str(frame.lineno)
+            print(
+                t("cli.debug_frame", file=frame.filename, line=line, function=frame.name),
+                file=sys.stderr,
+            )
+    return ExitCode.SOURCE_ERROR
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     _utf8_output()
-    parser = build_parser()
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    parser, scan_parser = _parsers()
     try:
-        parser.parse_args(sys.argv[1:] if argv is None else list(argv))
+        if arguments[:1] == ["scan"]:
+            # Intermixed, so that sources may follow options: kunye scan a --quiet b.
+            args, unknown = scan_parser.parse_known_intermixed_args(arguments[1:])
+            args.command = "scan"
+        else:
+            args, unknown = parser.parse_known_args(arguments)
     except SystemExit as exc:  # --help, --version and usage errors end here
         return int(exc.code or 0)
-    parser.print_usage(sys.stderr)
-    print(t("cli.error", message=t("cli.no_command")), file=sys.stderr)
-    return ExitCode.USAGE
+    if args.command is None and not unknown:
+        return _usage_error(parser, t("cli.no_command"))
+    used = scan_parser if args.command == "scan" else parser
+    if unknown:
+        shown = ", ".join(shown_argument(token) for token in unknown)
+        return _usage_error(used, t("cli.unknown_arguments", arguments=shown))
+    if not args.sources:
+        return _usage_error(scan_parser, t("cli.no_sources"))
+    if any("://" in source for source in args.sources):
+        return _usage_error(scan_parser, t("cli.url_source"))
+    if args.output is not None:
+        folder = os.path.dirname(os.path.abspath(args.output))
+        if not os.path.isdir(folder):
+            return _usage_error(scan_parser, t("cli.output_dir_missing"))
+    try:
+        return _scan(args)
+    except KeyboardInterrupt:
+        print(t("cli.interrupted"), file=sys.stderr)
+        return ExitCode.INTERRUPTED
+    except Exception as error:  # never a traceback: its message could quote data
+        return _internal_error(error)

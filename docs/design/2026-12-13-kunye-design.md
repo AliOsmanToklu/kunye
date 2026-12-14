@@ -624,6 +624,12 @@ kunye --version
 - Binary formats (`pdf`, `xlsx`) require `--output`.
 - `--exclude` takes glob patterns; `.git`, `.hg` and `.svn` are always skipped.
 - Progress goes to stderr in Turkish; `--quiet` silences it.
+- Sources may follow options (`kunye scan a --quiet b`): `scan` parses its arguments
+  intermixed.
+- Phase 1 ships `--format text|json` and file and folder sources; a source written as a
+  URL is a usage error (2) that does not repeat it. `--output` is created with mode
+  0600 (owner only) and must sit in an existing folder; `KUNYE_DEBUG=1` adds one
+  "file:line, function" line per frame to an internal error, never its message.
 
 ### 9.4 Exit codes (documented in both READMEs)
 
@@ -637,6 +643,12 @@ kunye --version
 
 If several apply, 2 takes precedence over 3, and 3 over 1; the report still lists
 everything. `kunye scan` with neither a source nor `--db-env` is a usage error (2).
+
+Exit code 3 also covers an unexpected internal error. Such a crash prints the
+exception's type only, never a traceback, whose message could quote data (T1). For the
+same reason a usage error never repeats an argument's value: an unknown long option is
+named up to its `=`, an unknown short option by its letter (`-pPASSWORD` shows `-p`),
+anything else as `…`, and a bad value by its option's name only.
 
 ### 9.5 Fit with kale (`data.discover`, phase 4)
 
