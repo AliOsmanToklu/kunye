@@ -760,7 +760,12 @@ the full report.
   evaluation); one container per sheet; header = first non-empty row.
 - **JSON / JSONL**: a top-level array of objects or one object per line gives rows;
   nested keys flatten to paths with array indices collapsed (`$.orders[].phone`);
-  arrays of scalars give one value per element.
+  arrays of scalars give one value per element. Keys that are not identifiers are
+  quoted (`$["ad soyad"]`); Unicode letters stay in the short form (`$.müşteri_adı`).
+  Name hints read a path's last key, so `$.siparisler[].telefon` is a phone field and
+  not a contrary "siparis" field. A JSON file is parsed whole, so one above
+  `max_file_bytes` is skipped (`too_large`); a JSONL line that does not parse is
+  skipped and the container is marked `parse_error`.
 - **TXT** (and `.log`): one container, one free-text field, rows are lines.
 - Sampling: a cheap first pass counts rows (bounded by the size limit); the second pass
   takes every k-th row from a seeded offset. Containers no larger than the sample are
