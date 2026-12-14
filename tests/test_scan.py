@@ -123,16 +123,17 @@ def test_unsupported_and_missing_sources(tmp_path: Path) -> None:
 
 
 def test_url_source_is_refused_without_echoing_it() -> None:
-    report = scan(["postgresql://u:parola@h/db", "u:parola@h://x", "mysql://k:s@h/d"])
-    first, odd, mysql = report.sources
+    # Database URLs are sources (tests/test_scan_databases.py); other URLs are refused.
+    report = scan(["s3://u:parola@b/k", "u:parola@h://x", "sqlite://k:s@h/d"])
+    first, odd, sqlite = report.sources
     assert (first.kind, first.status, first.error, first.location) == (
-        SourceKind.POSTGRES,
+        SourceKind.FILES,
         SourceStatus.FAILED,
         ErrorCode.UNSUPPORTED_SOURCE,
-        "postgresql://***",
+        "s3://***",
     )
     assert odd.location == "***://***"
-    assert (mysql.kind, mysql.location) == (SourceKind.MYSQL, "mysql://***")
+    assert (sqlite.kind, sqlite.location) == (SourceKind.SQLITE, "sqlite://***")
     text = json.dumps(report.to_dict())
     assert "parola" not in text
     assert "k:s" not in text
@@ -243,8 +244,8 @@ def test_no_samples_option(tmp_path: Path) -> None:
 
 def test_on_source_and_sample_size_validation(tmp_path: Path) -> None:
     seen: list[str] = []
-    scan([tmp_path, "postgresql://u:parola@h/db"], ScanOptions(on_source=seen.append))
-    assert seen == [str(tmp_path), "postgresql://***"]
+    scan([tmp_path, "s3://u:parola@b/k"], ScanOptions(on_source=seen.append))
+    assert seen == [str(tmp_path), "s3://***"]
     for size in (0, 100_001):
         with pytest.raises(ValueError):
             ScanOptions(sample_size=size)
