@@ -103,8 +103,9 @@ def test_symlink_is_not_followed(tmp_path: Path) -> None:
     assert check_root(root / "link") is ErrorCode.LINK
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_junction_is_not_followed(tmp_path: Path) -> None:
+    if sys.platform != "win32":  # also tells mypy on other platforms to skip the rest
+        pytest.skip("junctions are Windows-only")
     import _winapi
 
     outside = tmp_path / "outside"

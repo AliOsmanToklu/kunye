@@ -149,8 +149,14 @@ def test_read_error_becomes_a_code(tmp_path: Path) -> None:
     assert [container.name for container in source.containers] == ["musteri.csv"]
 
 
-def test_skip_error_keeps_its_code(tmp_path: Path) -> None:
-    (tmp_path / "derin.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+def test_skip_error_keeps_its_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def out_of_stack(text: str) -> object:
+        raise RecursionError
+
+    # A parser out of stack (where that happens depends on the interpreter: see
+    # tests/sources/test_json.py::test_deep_json).
+    monkeypatch.setattr(json, "loads", out_of_stack)
+    (tmp_path / "derin.json").write_text("[[]]", encoding="utf-8")
     [source] = scan([tmp_path]).sources
     assert source.skipped == (Skipped("derin.json", SkipCode.TOO_DEEP, {}),)
     assert source.status is SourceStatus.PARTIAL

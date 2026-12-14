@@ -1,6 +1,7 @@
 import json
 import random
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -141,7 +142,10 @@ def test_jsonl_limits(tmp_path: Path) -> None:
     deep = tmp_path / "deep.jsonl"
     deep.write_text('{"a": 1}\n' + "[" * 100_000 + "]" * 100_000 + "\n", encoding="utf-8")
     records, stats = drain(_jsonl(deep))
-    assert (len(records), stats.truncated) == (1, Truncation.MAX_JSON_DEPTH)
+    # Dropped where the parser refuses the line, an empty record where the stack allows
+    # it (see test_deep_json).
+    assert records[1:] in ([], [[]])
+    assert stats.truncated is Truncation.MAX_JSON_DEPTH
 
     nested = tmp_path / "nested.jsonl"
     nested.write_text('{"a": 1}\n' + '{"a": ' * 70 + "1" + "}" * 70 + "\n", encoding="utf-8")
@@ -168,12 +172,30 @@ def test_json_sampling_picks_elements(tmp_path: Path) -> None:
     )
 
 
+def _refuse_deep_documents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make json.loads refuse nested arrays as a parser out of stack does."""
+    loads = json.loads
+
+    def refusing(text: str, *args: Any, **kwargs: Any) -> Any:
+        if text.lstrip().startswith("[["):
+            raise RecursionError
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", refusing)
+
+
 def test_deep_json(tmp_path: Path) -> None:
     path = tmp_path / "bomb.json"
     path.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
-    with pytest.raises(SkipError) as caught:
-        drain(_json(path))
-    assert caught.value.code is SkipCode.TOO_DEEP
+    # Whether the parser refuses this depth depends on the interpreter's stack: Python
+    # 3.14 measures the C stack, and Linux's 8 MiB main thread parses it. Either way the
+    # scan goes on and nothing below max_json_depth is read.
+    try:
+        records, stats = drain(_json(path))
+    except SkipError as error:
+        assert error.code is SkipCode.TOO_DEEP
+    else:
+        assert (records, stats.truncated) == ([[]], Truncation.MAX_JSON_DEPTH)
 
     document: object = {"telefon": "x"}
     for _ in range(70):
@@ -181,6 +203,27 @@ def test_deep_json(tmp_path: Path) -> None:
     records, stats = drain(_json(_dump(tmp_path / "nested.json", document)))
     assert records == [[]]
     assert stats.truncated is Truncation.MAX_JSON_DEPTH
+
+
+def test_a_document_the_parser_refuses_is_too_deep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_deep_documents(monkeypatch)
+    path = tmp_path / "bomb.json"
+    path.write_text("[[]]", encoding="utf-8")
+    with pytest.raises(SkipError) as caught:
+        drain(_json(path))
+    assert caught.value.code is SkipCode.TOO_DEEP
+
+
+def test_a_line_the_parser_refuses_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_deep_documents(monkeypatch)
+    path = tmp_path / "deep.jsonl"
+    path.write_text('{"a": 1}\n[[]]\n', encoding="utf-8")
+    records, stats = drain(_jsonl(path))
+    assert (len(records), stats.truncated) == (1, Truncation.MAX_JSON_DEPTH)
 
 
 def test_flatten_depth_limit() -> None:
