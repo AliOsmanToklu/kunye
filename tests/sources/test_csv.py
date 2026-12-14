@@ -225,3 +225,10 @@ def test_delimiter_detection_is_fast_on_hostile_input(tmp_path: Path) -> None:
     started = time.perf_counter()
     drain(_csv(path))
     assert time.perf_counter() - started < 3.0
+
+
+def test_carriage_return_line_ends_keep_their_delimiter(tmp_path: Path) -> None:
+    lines = ["Ad;Not;Şehir"] + [f"Kişi {index};bir, iki;Van" for index in range(20)]
+    records, _ = drain(_csv(_write_lines(tmp_path / "mac.csv", lines, newline="\r")))
+    assert _names(records) == ["Ad", "Not", "Şehir"]
+    assert len(records) == 20

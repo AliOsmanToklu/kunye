@@ -37,12 +37,11 @@ def sniff_delimiter(sample: str) -> str:
     best: tuple[int, int, int] | None = None
     choice = ","
     for order, delimiter in enumerate(_DELIMITERS):
-        reader = csv.reader(io.StringIO(sample), delimiter=delimiter)
-        try:
-            rows = (row for row in reader if row)  # a row of bare separators counts
-            widths = [len(row) for row in itertools.islice(rows, _SNIFF_ROWS)]
-        except csv.Error:
-            continue
+        # newline="": a carriage return alone ends a row too. Never raises: csv.Error
+        # needs a field above 131 072 characters, longer than the sample.
+        reader = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter)
+        rows = (row for row in reader if row)  # a row of bare separators counts
+        widths = [len(row) for row in itertools.islice(rows, _SNIFF_ROWS)]
         width, count = Counter(widths).most_common(1)[0] if widths else (0, 0)
         if width < 2:
             continue
