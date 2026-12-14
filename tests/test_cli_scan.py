@@ -242,6 +242,8 @@ def test_db_env_errors_never_echo(
     cases = [
         (["scan"], t("cli.no_sources")),
         (["scan", secret], t("cli.positional_dsn")),
+        (["scan", "host=db user=kunye password=Zqgizli dbname=crm"], t("cli.positional_dsn")),
+        (["scan", "Server=db;Uid=kunye;Pwd=Zqgizli"], t("cli.positional_dsn")),
         (["scan", "--db-env", secret], t("cli.db_env_bad_name", position=1)),
         (["scan", "--db-env", "1KUNYE"], t("cli.db_env_bad_name", position=1)),
         (["scan", "--db-env", "KUNYE_YOK"], t("cli.db_env_missing", position=1)),

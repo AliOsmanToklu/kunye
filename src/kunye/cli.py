@@ -31,6 +31,9 @@ from kunye.scan import MAX_SAMPLE_SIZE, ScanOptions, scan
 from kunye.sources.dsn import DB_SCHEMES, DsnError, parse_dsn
 
 _ENV_NAME = re.compile("[A-Za-z_][A-Za-z0-9_]*")
+# A connection string in keyword form (libpq "password=…", ODBC "Pwd=…") is not a path:
+# shown as a missing file, its password would reach the progress line and the report.
+_KEYWORD_PASSWORD = re.compile(r"(?:^|[\s;])(?:password|pwd)\s*=", re.IGNORECASE)
 # The driver module each database needs, and the extra that installs it.
 _DRIVERS = {SourceKind.POSTGRES: ("psycopg", "postgres"), SourceKind.MYSQL: ("pymysql", "mysql")}
 
@@ -187,9 +190,11 @@ def _usage_error(parser: argparse.ArgumentParser, message: str) -> int:
 
 
 def _source_problem(sources: Sequence[str]) -> str | None:
-    """Why a positional source cannot be scanned, if it is a URL."""
+    """Why a positional source cannot be scanned, if it is a URL or a connection string."""
     schemes = [source.split("://", 1)[0].lower() for source in sources if "://" in source]
     if any(scheme in DB_SCHEMES for scheme in schemes):
+        return t("cli.positional_dsn")
+    if any(_KEYWORD_PASSWORD.search(source) for source in sources):
         return t("cli.positional_dsn")
     return t("cli.url_source") if schemes else None
 
