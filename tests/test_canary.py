@@ -1,0 +1,65 @@
+"""Design T1: no value read from the data reaches any output, whatever the options."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from kunye.cli import main
+from kunye.detectors import DataType, Validity, get
+from tests.test_samples import make_samples
+from tests.test_scan import date_formatted_ids
+
+
+@pytest.mark.parametrize(
+    "args",
+    [[], ["--format", "json"], ["--no-samples"], ["--format", "json", "--no-samples"]],
+)
+def test_no_generated_value_reaches_any_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    args: list[str],
+) -> None:
+    data = tmp_path / "data"
+    samples = make_samples.build_samples(data, seed=99)
+    first = next(iter(sorted(samples.values)))
+    (data / "bozuk.json").write_text('{"tc": "' + first + '", ]', encoding="utf-8")
+    # Names that hold values: a CV and a folder named after identity numbers, and a JSON
+    # map keyed by them.
+    tckn = get(DataType.TCKN)
+    ids = sorted(v for v in samples.values if tckn.validate(v) is Validity.VALID)[:4]
+    (data / f"{ids[0]}_ozgecmis.pdf").write_bytes(b"%PDF-1.4\n")
+    (data / ids[1]).mkdir()
+    (data / ids[1] / "not.txt").write_text("merhaba\n", encoding="utf-8")
+    people = {value: {"ad": "Ali"} for value in ids[2:]}
+    (data / "harita.json").write_text(json.dumps({"kisiler": people}), encoding="utf-8")
+    out = tmp_path / "rapor.txt"
+    main(["scan", str(data), "--output", str(out), *args])
+    main(["scan", str(data), *args])  # the stdout variant
+    captured = capsys.readouterr()
+    haystack = captured.out + captured.err + out.read_text(encoding="utf-8") + caplog.text
+    digits = {re.sub("[^0-9]", "", value) for value in samples.values}
+    forms = set(samples.values) | {form for form in digits if len(form) >= 6}
+    assert "bozuk.json" in haystack  # the broken file was reached and reported
+    assert not any(form in haystack for form in forms)  # no message: it would show the value
+
+
+def test_no_value_reaches_the_stderr_of_a_real_process(tmp_path: Path) -> None:
+    # In a real process, warnings reach stderr; under pytest they are captured.
+    values = date_formatted_ids(tmp_path)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
+    result = subprocess.run(
+        [sys.executable, "-m", "kunye", "scan", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert not any(value in result.stdout + result.stderr for value in values)

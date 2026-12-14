@@ -8,7 +8,7 @@ None of them keeps state, logs, or writes anything.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from kunye.i18n import t
@@ -66,18 +66,22 @@ class Detector:
         return t(f"data_type.{self.id.value}")
 
 
-def whole_value(detector: Detector, text: str) -> Candidate | None:
-    """The candidate that makes up all of ``text`` (normalised, surrounding space
-    ignored), or None when the text holds no candidate, several, or one with other text
-    around it."""
+def spans_whole(found: Sequence[Candidate], text: str) -> Candidate | None:
+    """The one candidate of ``found`` that makes up all of ``text`` (surrounding space
+    ignored), or None when ``found`` holds none, several, or one with other text around
+    it. ``found`` is what a detector's ``find`` gave for ``text``."""
     stripped = text.strip()
-    if not stripped:
+    if not stripped or len(found) != 1:
         return None
     offset = len(text) - len(text.lstrip())
-    found = list(detector.find(text))
-    if len(found) != 1:
-        return None
     candidate = found[0]
     if candidate.start == offset and candidate.end == offset + len(stripped):
         return candidate
     return None
+
+
+def whole_value(detector: Detector, text: str) -> Candidate | None:
+    """The candidate that makes up all of ``text`` (normalised, surrounding space
+    ignored), or None when the text holds no candidate, several, or one with other text
+    around it."""
+    return spans_whole(list(detector.find(text)), text)

@@ -28,6 +28,10 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# XLSX: openpyxl parses the sheets; with defusedxml installed it refuses XML entity
+# tricks (billion laughs, external entities).
+xlsx = ["openpyxl>=3.1.5", "defusedxml>=0.7.1"]
+all = ["kunye[xlsx]"]
 dev = [
     "pytest>=9.2,<10",
     "pytest-cov>=7.1",
@@ -35,6 +39,11 @@ dev = [
     "pytest-socket>=0.8",
     "ruff>=0.17,<0.18",
     "mypy>=2.4,<3",
+    "jsonschema>=4.23",
+    "types-jsonschema",
+    "openpyxl>=3.1.5",
+    "defusedxml>=0.7.1",
+    "types-openpyxl",
 ]
 
 [project.scripts]
@@ -55,6 +64,9 @@ testpaths = ["tests"]
 # CI log; pass --assert=rewrite locally for detailed comparisons while debugging.
 addopts = "-ra --disable-socket --assert=plain"
 filterwarnings = ["error::ResourceWarning"]
+# Tests write generated (synthetic but checksum-valid) values into tmp_path: keep none
+# of those directories once the session ends.
+tmp_path_retention_policy = "none"
 
 [tool.coverage.run]
 source = ["kunye"]
@@ -84,8 +96,10 @@ ignore = [
 "tests/**" = ["S101", "S311", "S603", "S607"]
 # synthetic test data: non-cryptographic randomness is the point
 "src/kunye/synthetic.py" = ["S311"]
+"src/kunye/corpus.py" = ["S311"]
+"scripts/**" = ["S311"]
 
 [tool.mypy]
 strict = true
 python_version = "3.11"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]

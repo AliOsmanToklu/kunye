@@ -74,5 +74,6 @@ DETECTOR = Detector(
         "identity number",
         "id number",
     ),
-    context_words=("tc", "tckn", "kimlik", "vatandaslik", "ykn"),
+    # "kimlig": "kimliği" folds to "kimligi", which "kimlik" does not start.
+    context_words=("tc", "tckn", "kimlik", "kimlig", "vatandaslik", "ykn"),
 )

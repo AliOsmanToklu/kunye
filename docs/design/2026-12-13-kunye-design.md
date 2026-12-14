@@ -286,7 +286,10 @@ For every (field, detector) pair the accumulator collects, over the sampled valu
 - `avg_length` and `whitespace_share`, to pick the field's mode at the end
 
 Derived: **validity** `v = valid / candidates`, **ratio** `r = valid / non_empty`,
-**diversity** `d = distinct_valid / valid`.
+**diversity** `d = distinct_valid / valid`. A field can hold more values than sampled
+rows (arrays inside a JSON row): once the digest set reaches its cap, `d` is only a
+lower bound, so it counts as 1 in the rules (no low-diversity step, plate diversity
+met) and `distinct_ratio` is left out of the report's stats.
 
 ### 7.2 Field-name hints
 
@@ -317,21 +320,33 @@ description, note, notes, remarks, body, text.
 A field is **free text** if its name has a free-text hint; or if at least 30 % of its
 values contain whitespace *and* their average length is ≥ 30 characters; or if at least
 30 % of its values *contain* a candidate without *being* one (a short `iletisim` cell
-holding "0532 … / ali@…"). Otherwise it is **structured** and the table below applies.
+holding "0532 … / ali@…"). A value that is one candidate as a whole counts towards
+neither share: a column of IBANs printed in groups of four is 32 characters with spaces,
+but it is data, not prose. Otherwise it is **structured** and the table below applies.
+A text file's one field is free text by its source, unless at least 50 % of its lines
+are each one candidate (`VALUE_LIST_SHARE`): a list of numbers saved as `.txt` is then
+judged as a column.
 A field is judged by one rule set only: applying the free-text rules to an
 order-number column would turn its 1 % chance passes into detections. Thresholds are named constants in
-`classify.py`; the values are the initial proposal, fixed in phase 1 by the benchmark
-(§7.5) and changed only together with this document.
+`classify.py`, fixed in phase 1 by the benchmark (§7.5, 2026-12-14) and changed only
+together with this document.
 
-| Constant | Initial value |
+| Constant | Value |
 |---|---|
 | `MIN_VALID` (evidence needed above "low") | 5 |
 | `HIGH_VALIDITY` | 0.90 |
 | `MEDIUM_VALIDITY` | 0.50 |
 | `MIN_RATIO` (for "high") | 0.50 |
-| `LOW_DIVERSITY` | 0.20 |
+| `HINT_MIN_VALIDITY` | 0.30 |
+| `MIXED_MIN_VALID`, `MIXED_FACTOR` | 3, 10 |
+| `EMAIL_MEDIUM_RATIO` | 0.20 |
+| `PHONE_FORMATTED_SHARE`, `PHONE_MEDIUM_VALIDITY` | 0.50, 0.80 |
+| `PLATE_HIGH_VALIDITY`, `PLATE_MEDIUM_VALIDITY`, `PLATE_MIN_DIVERSITY` | 0.80, 0.80 (was 0.90), 0.50 |
+| `LOW_DIVERSITY`, `LOW_DIVERSITY_MIN_VALID` | 0.20, 20 |
+| `FREE_TEXT_SHARE`, `PROSE_MIN_LENGTH` (mode) | 0.30, 30 characters |
+| `VALUE_LIST_SHARE` (mode of a text file's lines) | 0.50 |
 | `CONTEXT_WINDOW` (free text) | 40 characters |
-| `TEXT_MIN_CONFIRMED` | 3 |
+| `TEXT_MIN_CONFIRMED`, `TEXT_MIN_PROBABLE`, `TEXT_MIN_VALID_SHARE` | 3, 3, 0.50 |
 
 **Checksum types (TCKN, IBAN, card)**
 
@@ -351,15 +366,18 @@ order-number column would turn its 1 % chance passes into detections. Thresholds
 `formatted ≥ 50 %`); **medium** `v ≥ 0.80`, `r ≥ 0.50`, `valid ≥ 5` (bare 10-digit
 numbers without a hint); **low** name hint.
 
-**Plate**: **high** positive hint, `v ≥ 0.80`, `r ≥ 0.50`; **medium** `v ≥ 0.90`,
+**Plate**: **high** positive hint, `v ≥ 0.80`, `r ≥ 0.50`; **medium** `v ≥ 0.80`,
 `r ≥ 0.50`, `valid ≥ 5`, `d ≥ 0.50` (no hint: product codes can look like plates);
 **low** name hint.
 
 **Adjustments**, applied after the table:
 
-- Contrary name hint: down one level (never below low).
-- No positive hint and `d < 0.20` with `valid ≥ 20`: down one level ("the same few
-  values repeat: test or default data?").
+- Contrary name hint: high becomes medium; medium and low stay. When at least half the
+  values validate, a name cannot make them a coincidence (set by the benchmark: lowering
+  medium too lost every `ref_` column).
+- No positive hint and `d < 0.20` with `valid ≥ 20`: down one level, never below low
+  ("the same few values repeat: test or default data?"). An adjustment never removes a
+  detection, and its reason is given only when it lowered the level.
 - A field may carry several detections (e.g. `iletisim` holding phones and e-mails);
   each detection that reaches low or above is reported.
 
@@ -378,9 +396,17 @@ cell, folded like names):
   word nearby (sipariş, fatura, order, ref, takip, kargo, barkod, seri no, imei)
   unless a context word is also present.
 
-Context words: tckn: tc, t.c., tckn, kimlik, vatandaşlık, ykn · iban: iban, hesap, banka,
-havale, eft · phone: tel, telefon, gsm, cep, numara, whatsapp, faks · plate: plaka, araç,
+Context words: tckn: tc, t.c., tckn, kimlik, kimliği, vatandaşlık, ykn · iban: iban, hesap,
+banka, havale, eft · phone: tel, telefon, gsm, cep, whatsapp, faks · plate: plaka, araç,
 araba, otopark · card: kart, kredi kartı, visa, mastercard, troy.
+
+A context word matches where a word starts, so Turkish suffixes still count ("telefonu",
+"kartı"). Words of up to three letters (`tc`, `tel`, `gsm`, `cep`, `ykn`, `eft`) must stand
+alone, so "TCDD" and "televizyon" do not match, and a word cut by the edge of the ±40
+window does not count ("Otel" cut to "tel"). "numara" is not a phone context word (settled
+in phase 1): "Sipariş numarası: 5xx…" would otherwise confirm an order number as a phone.
+Words of four letters or more can still match a longer word ("Kartal", "aracılık"); the
+benchmark measures what that costs.
 
 Field confidence: **high** `confirmed ≥ 3`; **medium** `confirmed ≥ 1`, or `probable ≥ 3`
 with at least half of that type's candidates in the field valid (a notes field full of
@@ -423,6 +449,34 @@ The test prints a per-type precision/recall table (numbers only). Phase 1 runs t
 benchmark, sets the final thresholds, and records both the thresholds and the measured
 scores in this section.
 
+**Measured** (2026-12-14, seed 2026; `kunye.corpus`: 108 positive columns, 50 decoy
+columns, 15 free-text columns of 30 notes). With the initial values, recall was 0.889 for
+tckn, iban, phone and card (the `ref_` columns at 40 % empty fell from medium to low) and
+0.556 for plate (also the neutral columns at 40 % empty: `v = 0.80` against 0.90); overall
+recall 0.852. Two rule changes followed: a contrary name lowers high only, and
+`PLATE_MEDIUM_VALIDITY` is 0.80. Final scores:
+
+| Type | Precision | Recall | TP | FP | FN |
+|---|---|---|---|---|---|
+| tckn | 1.000 | 1.000 | 18 | 0 | 0 |
+| iban | 1.000 | 1.000 | 18 | 0 | 0 |
+| phone | 1.000 | 1.000 | 18 | 0 | 0 |
+| email | 1.000 | 1.000 | 18 | 0 | 0 |
+| plate | 1.000 | 1.000 | 18 | 0 | 0 |
+| card | 1.000 | 1.000 | 18 | 0 | 0 |
+| all | 1.000 | 1.000 | 108 | 0 | 0 |
+
+High-confidence detections on decoys: 0. Of the 50 decoy columns, 44 give no detection and
+6 give low (`tc_no` holding order numbers, `eposta` holding `example.com` addresses, `tc`
+holding placeholder numbers: name only). Free text: precision of confirmed candidates
+1.000 (210 confirmed). Notes with a context word come out high for every type; without
+one, tckn, iban, phone and card come out medium, e-mail high, and plates are not
+reported (a plate needs a context word); order and tracking notes give nothing.
+
+The corpus is synthetic: perfect scores mean the rules separate what the generator
+makes, not that real data will score the same. Real exports add noise the generator does
+not (mixed columns, legacy formats); the corpus grows when such cases are found.
+
 ## 8. Threat model
 
 ### 8.1 Assets
@@ -435,12 +489,12 @@ scores in this section.
 
 | # | Threat | Control |
 |---|---|---|
-| T1 | Raw values reach an output: report, log, stderr, exception text, traceback, CI log | Reports hold only locations, counts, ratios, confidence, reason codes and masked samples. Reasons are codes with numeric parameters, rendered through the catalog. Exceptions become error *codes*; their messages are never printed, because parser messages quote input (`invalid literal for int(): '…'`). `KUNYE_DEBUG=1` prints the frame list without messages or locals. **Canary test**: scan synthetic data in every format and assert that no generated value (raw or digits-only) appears in any output, `stderr` or captured logs. |
+| T1 | Raw values reach an output: report, log, stderr, exception text, traceback, CI log | Reports hold only locations, counts, ratios, confidence, reason codes and masked samples. Reasons are codes with numeric parameters, rendered through the catalog. Exceptions become error *codes*; their messages are never printed, because parser messages quote input (`invalid literal for int(): '…'`). `KUNYE_DEBUG=1` prints the frame list without messages or locals. Names come from the data and can hold values (a CV saved as "<TCKN>_ozgecmis.pdf", a sheet or a folder named after a customer number, a JSON map keyed by identity numbers): every valid candidate in a source location, container, field or skipped-item name is masked before it enters the report model, and a JSON key that is itself a value becomes `*` (§12.1). **Canary test**: scan synthetic data in every format and assert that no generated value (raw or digits-only) appears in any output, `stderr` or captured logs. |
 | T2 | Copies on disk | No cache and no temp files: files are streamed, S3 objects are read into bounded memory. Hypothesis runs with `database=None`. Python cannot wipe strings, so "not kept longer than needed" means streaming and dropping references; documented as a limitation. |
 | T3 | Hashes in outputs reversed by brute force | No value hashes in any output. Distinct counts use per-run keyed digests that stay in memory (§7.1). |
-| T4 | Hostile or broken files: zip bombs, XML entity bombs, huge cells, deep JSON, endless lines | `Limits` (§8.3) on size, rows, cells, members and depth. XLSX/DOCX: the zip central directory is checked before parsing (member count, total and per-member uncompressed size, compression ratio); CPython's `ZipExtFile` never returns more than a member's declared size, so the check bounds what the parser can receive. `defusedxml` is installed with the `xlsx` extra (openpyxl uses it when present; verified in phase 1). JSON depth is capped and `RecursionError` is caught. `csv.field_size_limit` is set from the limits. |
+| T4 | Hostile or broken files: zip bombs, XML entity bombs, huge cells, deep JSON, endless lines | `Limits` (§8.3) on size, rows, cells, members and depth. XLSX/DOCX: the zip central directory is checked before parsing (member count, total and per-member uncompressed size, compression ratio); CPython's `ZipExtFile` never returns more than a member's declared size, so the check bounds what the parser can receive. `defusedxml` is installed with the `xlsx` extra (openpyxl uses it when present; verified in phase 1). JSON depth is capped and `RecursionError` is caught. `csv.field_size_limit` is not changed: it is process-wide, and the library keeps no global state (§5.4). A field above its default of 131 072 characters ends the container's read with `parse_error`; cells are clipped to `max_cell_chars` after parsing. CSV lines are read with a bound of `max_fields × (max_cell_chars + 1)` characters, the longest row the limits allow; a longer line ends the read with `parse_error`. A table (CSV, sheet) keeps at most `max_fields` columns, the rest marks the container `max_fields`. |
 | T5 | Path tricks: symlinks, Windows junctions, FIFOs and devices | Symlinks and junctions are not followed (`os.walk(followlinks=False)`, `lstat`; junctions via the reparse-point attribute on 3.11, `os.path.isjunction` on 3.12+). Only regular files are opened: a FIFO would block forever. |
-| T6 | Terminal and document injection through names (file names, column names, sheet names are attacker-controlled) | Control characters and bidi overrides (U+202A–202E, U+2066–2069) are replaced in every rendering. HTML is autoescaped. In the inventory CSV, cells starting with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (CSV formula injection). |
+| T6 | Terminal and document injection through names (file names, column names, sheet names are attacker-controlled) | Control characters, bidi overrides and isolates (U+202A–202E, U+2066–2069), the LRM, RLM and ALM marks (U+200E, U+200F, U+061C), the line and paragraph separators (U+2028, U+2029) and lone surrogates are replaced with U+FFFD in every rendering; a lone surrogate (a JSON `\ud800` escape, a Linux file name that is not UTF-8) is also replaced in names before they enter the model, and a report is encoded before its file is opened, so a failed write never truncates an old report. HTML is autoescaped. In the inventory CSV, cells starting with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (CSV formula injection). |
 | T7 | Harm to a production database: writes, locks, load | Read-only transaction; statement and lock timeouts; sampling instead of full reads; values cut to 10 000 characters in SQL; tables and columns quoted as identifiers; at most `max_tables`. The README recommends a dedicated read-only user. |
 | T8 | Credential exposure | Credentials come from environment variables only (`--db-env NAME`). A DSN given as a positional argument is refused with a hint, because it would stay in shell history. Every displayed DSN has its password replaced by `***`; driver errors are reduced to codes. |
 | T9 | Unexpected network traffic | No network code outside `postgres`, `mysql` and `s3`. Tests block sockets (pytest-socket); only the database integration tests may reach `localhost`. S3 tests use moto, never AWS. |
@@ -479,7 +533,7 @@ ScanReport
   tool             {name: "kunye", version}
   started_at, finished_at        ISO 8601, UTC
   settings         {sample_size, samples_included, limits}
-  summary          {sources, containers, fields_scanned,
+  summary          {sources, containers, fields_scanned, fields_with_detections,
                     detections: {high, medium, low}, skipped}
   sources[]        SourceResult
 
@@ -494,7 +548,9 @@ SourceResult
 ContainerResult
   name             relative path, "file › sheet", "schema.table", S3 key
   kind             csv | xlsx_sheet | json | jsonl | text | table | ...
-  rows_read, rows_sampled, row_estimate, truncated
+  rows_read, rows_sampled, row_estimate
+  truncated        null, or why only part was read: a limit's name
+                   (max_rows_read, max_file_bytes, ...) or parse_error
   fields_scanned
   fields[]         FieldResult (only fields with a detection)
 
@@ -516,7 +572,8 @@ Detection
 ```
 
 JSON keys and enum values are English ASCII identifiers; display text comes from the
-catalog. `schemas/report.v1.json` describes this shape and every JSON report produced in
+catalog. Times are whole seconds in UTC (`2026-12-13T11:05:00Z`). The JSON report carries no
+confidentiality line: it is a data format, and the text report keeps the line (T10). `schemas/report.v1.json` describes this shape and every JSON report produced in
 the tests is validated against it. A breaking change bumps `format_version`.
 
 ### 9.2 Formats
@@ -574,6 +631,12 @@ kunye --version
 - Binary formats (`pdf`, `xlsx`) require `--output`.
 - `--exclude` takes glob patterns; `.git`, `.hg` and `.svn` are always skipped.
 - Progress goes to stderr in Turkish; `--quiet` silences it.
+- Sources may follow options (`kunye scan a --quiet b`): `scan` parses its arguments
+  intermixed.
+- Phase 1 ships `--format text|json` and file and folder sources; a source written as a
+  URL is a usage error (2) that does not repeat it. `--output` is created with mode
+  0600 (owner only) and must sit in an existing folder; `KUNYE_DEBUG=1` adds one
+  "file:line, function" line per frame to an internal error, never its message.
 
 ### 9.4 Exit codes (documented in both READMEs)
 
@@ -587,6 +650,12 @@ kunye --version
 
 If several apply, 2 takes precedence over 3, and 3 over 1; the report still lists
 everything. `kunye scan` with neither a source nor `--db-env` is a usage error (2).
+
+Exit code 3 also covers an unexpected internal error. Such a crash prints the
+exception's type only, never a traceback, whose message could quote data (T1). For the
+same reason a usage error never repeats an argument's value: an unknown long option is
+named up to its `=`, an unknown short option by its letter (`-pPASSWORD` shows `-p`),
+anything else as `…`, and a bad value by its option's name only.
 
 ### 9.5 Fit with kale (`data.discover`, phase 4)
 
@@ -654,8 +723,10 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 - Local working notes and tool settings are excluded through `.git/info/exclude`, so no
   tracked file names them.
 - Test data comes from `kunye.synthetic` at run time with fixed seeds;
-  `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL, TXT
-  and SQLite samples plus an `expected.json` manifest of what each field holds.
+  `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL and
+  TXT samples (and a legacy `.xls` that must be skipped) plus an `expected.json`
+  manifest of every finding a scan must report; `tests/test_samples.py` holds the scan
+  to it. SQLite samples arrive with the SQLite source in phase 2.
 - No valid identity number, IBAN or card number, and no real-looking phone number, is
   written into a tracked file, even in tests; the repo-hygiene test (T11) enforces it
   over every file git would commit (`git ls-files --cached --others --exclude-standard`).
@@ -738,17 +809,39 @@ the full report.
 - Directory walk: no symlinks or junctions, regular files only, `--exclude` globs,
   `max_files` and `max_depth`. Unsupported files are listed as skipped; past 50 per
   extension they are summarised as a count.
+  Offline cloud files (OneDrive "files on demand": the OFFLINE and RECALL_ON_* attributes)
+  are skipped with `offline_file`: reading one would start a download, a network side effect.
 - Type by extension, confirmed by content where it matters (XLSX is a zip with
   `[Content_Types].xml`; `.xls` is reported as unsupported).
-- **CSV/TSV**: delimiter sniffed among `,` `;` tab `|`; encoding UTF-8 (with or without
-  BOM), falling back to CP1254, the encoding of files exported by Turkish Windows/Excel.
+- **CSV/TSV**: the delimiter, among `;` `,` tab `|`, is the one that splits most of the
+  first 20 rows (parsed with quoting) to one width above one; ties go to the wider split,
+  then to `;` (Turkish Excel; a decimal comma also splits evenly). `csv.Sniffer` is not
+  used: it prefers `,` on ties and its quote regex is quadratic on some inputs. The
+  encoding is the one a byte order mark names (UTF-8, UTF-16 or UTF-32: PowerShell 5.1
+  and Notepad's "Unicode" write UTF-16 LE), else UTF-8, falling back to CP1254, the
+  encoding of files exported by Turkish Windows/Excel. TXT reads the same way; JSON and
+  JSONL use the byte order mark or UTF-8.
   A first row that looks like data gives generic names (`Sütun 1`, …).
 - **XLSX**: openpyxl `read_only=True, data_only=True` (cached values, no formula
   evaluation); one container per sheet; header = first non-empty row.
-- **JSON / JSONL**: a top-level array of objects or one object per line gives rows;
+- **JSON / JSONL**: a top-level array of objects or one object per line gives rows, and
+  so does an object whose only member is an array (`{"data": [...]}`, same paths); an
+  object with other members beside its array stays one row. A `.json` file holding one
+  document per line (mongoexport, BigQuery) is read as JSONL;
   nested keys flatten to paths with array indices collapsed (`$.orders[].phone`);
-  arrays of scalars give one value per element.
-- **TXT** (and `.log`): one container, one free-text field, rows are lines.
+  arrays of scalars give one value per element. Keys that are not identifiers are
+  quoted (`$["ad soyad"]`); Unicode letters stay in the short form (`$.müşteri_adı`).
+  A key that is data rather than a name (digits only, a UUID, or one valid candidate
+  such as a TCKN or an e-mail address) becomes `*`: `{"personel": {"<TCKN>": {"eposta":
+  …}}}` gives one field `$.personel.*.eposta` instead of one per person, and the path
+  never shows the key. A key spelt `*` is quoted (`$["*"]`), so the two cannot meet.
+  Name hints read a path's last key, so `$.siparisler[].telefon` is a phone field and
+  not a contrary "siparis" field. A JSON file is parsed whole, so one above
+  `max_file_bytes` is skipped (`too_large`); a JSONL line that does not parse is
+  skipped and the container is marked `parse_error`.
+- **TXT** (and `.log`): one container, one field, rows are lines. The field is free
+  text unless at least half its lines are each one value (§7.3): a phone list saved as
+  `.txt` is judged as a column.
 - Sampling: a cheap first pass counts rows (bounded by the size limit); the second pass
   takes every k-th row from a seeded offset. Containers no larger than the sample are
   read whole, and their counts are exact.
@@ -805,6 +898,10 @@ phases 2 and 3.
   entity bomb, deep JSON, huge cell, symlink, FIFO on Linux).
 - Exit: the generated samples give exactly the expected findings; benchmark targets
   met; thresholds and scores written into §7.
+- **Exit met on 2026-12-14**, released as `0.1.0`: the samples give exactly the
+  findings of their `expected.json`; the benchmark targets are met (§7.5); thresholds
+  and measured scores are in §7; the canary leak test passes for text and JSON, with
+  and without samples. SQLite samples moved to phase 2 with the SQLite source (§10.4).
 
 **Phase 2: databases** (`phase-2/databases`)
 - SQLite, PostgreSQL, MySQL/MariaDB sources; `--db-env`; DSN masking.

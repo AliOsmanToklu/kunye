@@ -30,3 +30,13 @@ def t(key: str, /, **params: object) -> str:
     if not isinstance(entry, str):
         entry = entry["one" if params.get("n") == 1 else "other"]
     return entry.format(**params) if params else entry
+
+
+def number(n: int) -> str:
+    """``n`` with Turkish thousands separators: 41230 → "41.230"."""
+    return f"{n:,}".replace(",", ".")
+
+
+def percent(value: int) -> str:
+    """A whole percentage the Turkish way, the sign first: 98 → "%98"."""
+    return f"%{value}"

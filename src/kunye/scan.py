@@ -1,0 +1,233 @@
+"""Orchestration: sources → containers → field accumulators → a :class:`ScanReport`.
+
+One random key per scan keys the digests that count distinct values; it lives only in
+memory. A container that fails is skipped with a code and the scan goes on: an
+exception's type name is the most that reaches the report, never its message.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+import secrets
+import warnings
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from kunye.classify import FieldAccumulator
+from kunye.limits import Limits
+from kunye.models import (
+    ContainerResult,
+    ErrorCode,
+    ScanReport,
+    Settings,
+    SkipCode,
+    Skipped,
+    SourceKind,
+    SourceResult,
+    SourceStatus,
+    Truncation,
+)
+from kunye.redact import clean_name
+from kunye.sources import Container, FieldRef, SkipError
+from kunye.sources.files import FileSource
+from kunye.sources.files.walk import check_root
+
+MAX_SAMPLE_SIZE = 100_000
+# Skips that are not a failure to read: the item was never meant to be read.
+_HARMLESS_SKIPS = frozenset(
+    {
+        SkipCode.UNSUPPORTED_TYPE,
+        SkipCode.UNSUPPORTED_MORE,
+        SkipCode.LINK,
+        SkipCode.NOT_REGULAR,
+        SkipCode.OFFLINE_FILE,
+    }
+)
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+_SCHEME_KINDS = {
+    "postgres": SourceKind.POSTGRES,
+    "postgresql": SourceKind.POSTGRES,
+    "mysql": SourceKind.MYSQL,
+    "mariadb": SourceKind.MYSQL,
+    "sqlite": SourceKind.SQLITE,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ScanOptions:
+    sample_size: int = 1000
+    include_samples: bool = True
+    exclude: tuple[str, ...] = ()
+    limits: Limits = field(default_factory=Limits)
+    # Called with each source's display-safe location before it is scanned.
+    on_source: Callable[[str], None] | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.sample_size <= MAX_SAMPLE_SIZE:
+            raise ValueError("sample_size must be between 1 and 100000")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def _clean_skip(item: Skipped) -> Skipped:
+    params = {
+        key: clean_name(value) if isinstance(value, str) else value
+        for key, value in item.params.items()
+    }
+    return Skipped(clean_name(item.item), item.code, params)
+
+
+def _skip(name: str, error: Exception) -> Skipped:
+    if isinstance(error, SkipError):
+        return Skipped(name, error.code, error.params)
+    if isinstance(error, FileNotFoundError):
+        return Skipped(name, SkipCode.NOT_FOUND, {})
+    if isinstance(error, PermissionError):
+        return Skipped(name, SkipCode.PERMISSION_DENIED, {})
+    return Skipped(name, SkipCode.READ_ERROR, {"error": type(error).__name__})
+
+
+class _Scan:
+    def __init__(self, options: ScanOptions) -> None:
+        self.options = options
+        self.key = secrets.token_bytes(16)
+
+    def container(self, container: Container) -> ContainerResult | Skipped:
+        options = self.options
+        accumulators: dict[FieldRef, FieldAccumulator] = {}
+        too_many_fields = False
+        reader = container.read(options.sample_size)
+        try:
+            while True:
+                try:
+                    record = next(reader)
+                except StopIteration as stop:
+                    stats = stop.value
+                    break
+                for ref, cell in record:
+                    accumulator = accumulators.get(ref)
+                    if accumulator is None:
+                        if len(accumulators) >= options.limits.max_fields:
+                            too_many_fields = True
+                            continue
+                        accumulator = accumulators[ref] = FieldAccumulator(
+                            ref,
+                            key=self.key,
+                            distinct_cap=options.sample_size,
+                            collect_samples=options.include_samples,
+                        )
+                    accumulator.add(cell)
+        except Exception as error:  # the container is skipped; the scan goes on
+            return _skip(container.name, error)
+        finally:
+            reader.close()
+        truncated = stats.truncated
+        if truncated is None and too_many_fields:
+            truncated = Truncation.MAX_FIELDS
+        exact = stats.rows_sampled == stats.rows_read and truncated is None
+        results = (
+            accumulator.finish(
+                rows_sampled=stats.rows_sampled, row_estimate=stats.row_estimate, exact=exact
+            )
+            for accumulator in accumulators.values()
+        )
+        # Names come from the data and can hold values (T1): they enter the model masked.
+        return ContainerResult(
+            name=clean_name(container.name),
+            kind=container.kind,
+            rows_read=stats.rows_read,
+            rows_sampled=stats.rows_sampled,
+            row_estimate=stats.row_estimate,
+            truncated=truncated,
+            fields_scanned=len(accumulators),
+            fields=tuple(
+                dataclasses.replace(result, name=clean_name(result.name))
+                for result in results
+                if result is not None
+            ),
+        )
+
+    def files(self, root: Path, location: str) -> SourceResult:
+        options = self.options
+        source = FileSource(root, location, options.limits, options.exclude)
+        containers: list[ContainerResult] = []
+        skipped: list[Skipped] = []
+        with warnings.catch_warnings():
+            # A parser's warning can quote a cell (openpyxl: "the serial value <raw> is
+            # outside the limits for dates") and would reach stderr (T1). "ignore" also
+            # keeps the text out of the warning registry; other categories are left as
+            # they are, so a ResourceWarning still surfaces.
+            warnings.simplefilter("ignore", UserWarning)
+            for item in source.items():
+                if isinstance(item, Skipped):
+                    skipped.append(_clean_skip(item))
+                    continue
+                result = self.container(item)
+                if isinstance(result, Skipped):
+                    skipped.append(_clean_skip(result))
+                else:
+                    containers.append(result)
+        partial = any(container.truncated for container in containers) or any(
+            item.code not in _HARMLESS_SKIPS for item in skipped
+        )
+        return SourceResult(
+            kind=SourceKind.FILES,
+            location=location,
+            status=SourceStatus.PARTIAL if partial else SourceStatus.OK,
+            error=None,
+            containers=tuple(containers),
+            skipped=tuple(skipped),
+        )
+
+
+def _failed(kind: SourceKind, location: str, error: ErrorCode) -> SourceResult:
+    return SourceResult(kind, location, SourceStatus.FAILED, error, (), ())
+
+
+def _url_location(text: str) -> tuple[SourceKind, str]:
+    """A URL source's kind and a location that shows its scheme only: the rest may
+    hold a password."""
+    scheme = text.split("://", 1)[0]
+    if not _SCHEME.fullmatch(scheme):
+        return SourceKind.FILES, "***://***"
+    return _SCHEME_KINDS.get(scheme.lower(), SourceKind.FILES), f"{scheme}://***"
+
+
+def scan(
+    sources: Sequence[str | os.PathLike[str]], options: ScanOptions | None = None
+) -> ScanReport:
+    """Scan each source in turn. Files and folders are read in phase 1; a URL source is
+    reported as unsupported without echoing it."""
+    options = options or ScanOptions()
+    run = _Scan(options)
+    started = _now()
+    results: list[SourceResult] = []
+    for spec in sources:
+        text = os.fspath(spec)
+        if "://" in text:
+            kind, location = _url_location(text)
+        else:
+            kind, location = SourceKind.FILES, clean_name(text)
+        if options.on_source is not None:
+            options.on_source(location)
+        if "://" in text:
+            results.append(_failed(kind, location, ErrorCode.UNSUPPORTED_SOURCE))
+            continue
+        root = Path(text)
+        error = check_root(root)
+        if error is not None:
+            results.append(_failed(kind, location, error))
+        else:
+            results.append(run.files(root, location))
+    return ScanReport(
+        started_at=started,
+        finished_at=_now(),
+        settings=Settings(options.sample_size, options.include_samples, options.limits),
+        sources=tuple(results),
+    )

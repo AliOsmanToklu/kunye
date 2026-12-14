@@ -89,5 +89,6 @@ DETECTOR = Detector(
         "mobile",
         "msisdn",
     ),
-    context_words=("tel", "telefon", "gsm", "cep", "numara", "whatsapp", "faks"),
+    # Not "numara": "Sipariş numarası" would confirm an order number as a phone.
+    context_words=("tel", "telefon", "gsm", "cep", "whatsapp", "faks"),
 )

@@ -8,9 +8,8 @@ veri var, yaklaşık kaç kayıt var ve bulgu ne kadar kesin. Kendi bilgisayarı
 ağınızda çalışır. Okuduğu hiçbir veri kurumun dışına çıkmaz; raporlarda değerlerin
 kendisi asla yer almaz.
 
-> **Durum: geliştirme aşamasında (faz 0).** Tespit ediciler ve testleri hazır. Dosya
-> taraması 0.1.0, veritabanı taraması 0.2.0 sürümüyle gelecek; aşağıdaki komutlar
-> planlanan kullanımdır, henüz çalışmaz.
+> **Durum: 0.1.0.** Künye dosya ve klasörleri tarar. Veritabanı taraması 0.2.0 ile,
+> HTML, PDF, CSV ve XLSX raporlar daha sonra gelecek.
 
 ## Neleri bulur
 
@@ -30,13 +29,22 @@ güven seviyesi (yüksek, orta, düşük) ve bu seviyenin gerekçesiyle gelir.
 
 ## Gizlilik ilkeleri
 
-Künye bu kurallara göre geliştiriliyor; raporlar, veritabanları ve bağlantılarla ilgili
-olanlar bu özellikler geldikçe yürürlüğe girer.
+Künye bu kurallara göre geliştiriliyor. Dosyalar ve raporlarla ilgili olanlar 0.1.0'dan
+beri geçerli; veritabanları ve bağlantılarla ilgili olanlar 0.2.0 ile yürürlüğe girer.
 
 - Raporlarda yalnızca konum, sayı, oran, güven seviyesi ve **maskeli** örnek
   (`12*******90`) yer alır; bir değerin en fazla dört karakteri görünür. `--no-samples`
   örnekleri tamamen kaldırır.
-- Ham değerler hiçbir çıktıya, loga veya hata mesajına yazılmaz.
+- Ham değerler hiçbir çıktıya, loga veya hata mesajına yazılmaz. Hata mesajları
+  yazdığınız argümanı da tekrarlamaz: yanlış yere yapıştırılmış bir parola olabilir.
+- Adlar da değer taşıyabilir (sahibinin T.C. kimlik numarasıyla kaydedilmiş bir
+  özgeçmiş, kimlik numaralarıyla anahtarlanmış bir JSON haritası): dosya, klasör, sayfa
+  ve sütun adlarında bulunan değerler maskelenir, değer olan bir JSON anahtarı `*`
+  olarak gösterilir (`$.personel.*.eposta`).
+- `--output` ile yazılan raporu yalnızca sahibi okuyabilir (Linux ve macOS'ta 0600
+  izni): kişisel verinin nerede olduğunu gösterir.
+- Künye o rapordan başka hiçbir şey yazmaz. Sembolik bağlantıları izlemez ve diskte
+  olmayan bulut dosyalarını açmaz, çünkü açmak indirmeyi başlatır.
 - Önbellek ve geçici dosya yoktur; değerler bellekte gerektiğinden uzun tutulmaz.
 - Veritabanları salt okunur transaction, sorgu zaman aşımı ve örneklemeyle okunur; hiçbir
   tablo bütünüyle çekilmez.
@@ -51,22 +59,53 @@ uygun olup olmadığını söylemez ve VERBİS envanterinin yalnızca teknik sü
 (kategori, konum, sayı) doldurur. İşleme amacı, hukuki sebep, saklama süresi ve alıcı
 grupları sizin doldurmanız için boş bırakılır. Çıktıları hukuki danışmanlık yerine geçmez.
 
-## Planlanan kullanım
+## Kullanım
 
 ```
-kunye scan [KAYNAK ...] [--db-env DEĞİŞKEN ...]
-           [--format text|json|html|pdf|csv|xlsx] [--output DOSYA]
-           [--sample-size N] [--no-samples] [--fail-on high|medium|low]
-           [--exclude DESEN ...] [--quiet]
-kunye --version
+pip install "kunye[xlsx]"     # xlsx ek paketi Excel dosyalarını okur
+kunye scan klasor/
+kunye scan klasor/ ortak/musteriler.csv --format json --output rapor.json
+kunye scan klasor/ --fail-on high --quiet    # CI'da: yüksek güvenli bulgu varsa çıkış kodu 1
 ```
 
-```
-kunye scan ./paylasim --format csv --output envanter.csv
-DB_URL=postgresql://kunye@db.local/crm kunye scan --db-env DB_URL --fail-on high
-```
+| Seçenek | Anlamı |
+|---|---|
+| `KAYNAK ...` | Taranacak dosya ya da klasörler; klasörler alt klasörleriyle taranır. |
+| `--format text\|json` | Rapor biçimi: Türkçe metin (varsayılan) ya da JSON (`schemas/report.v1.json`). |
+| `--output DOSYA` | Raporu ekrana değil DOSYA'ya yazar. |
+| `--sample-size N` | Her dosya ya da sayfa için incelenecek satır sayısı, 1–100.000 (varsayılan 1.000). |
+| `--no-samples` | Rapora maskeli örnek koymaz. |
+| `--fail-on high\|medium\|low` | Bu güven seviyesinde ya da üstünde bulgu varsa 1 koduyla çıkar. |
+| `--exclude DESEN` | Bu glob desenine uyan dosya ve klasörleri atlar; birden fazla verilebilir. `.git`, `.hg` ve `.svn` her zaman atlanır. |
+| `--quiet` | İlerleme mesajlarını göstermez. |
 
-Komut mesajları ve raporlar Türkçedir; CSV envanteri Türkçe Excel'de doğrudan açılır.
+Komut mesajları ve raporlar Türkçedir. Planlananlar: `--db-env DEĞİŞKEN` ile veritabanı
+kaynakları (0.2.0); HTML, PDF, CSV ve XLSX raporlar.
+
+## Desteklenen dosyalar
+
+| Biçim | Uzantılar | Nasıl okunur |
+|---|---|---|
+| CSV | `.csv`, `.tsv` | ayraç (`,` `;` sekme `\|`) ve başlık satırı kendiliğinden bulunur |
+| Metin | `.txt`, `.log` | her satır serbest metin olarak |
+| JSON | `.json` | iç içe anahtarlar `$.musteri.eposta` gibi yollara dönüşür |
+| JSON Lines | `.jsonl`, `.ndjson` | her satırda bir nesne |
+| Excel | `.xlsx`, `.xlsm` | her sayfa ayrı ayrı; `xlsx` ek paketi gerekir |
+
+Metin dosyaları UTF-8 olarak, dosya bayt sırası işaretiyle (BOM) başlıyorsa UTF-16 ya
+da UTF-32 olarak (PowerShell ve Not Defteri'nin "Unicode" seçeneği UTF-16 yazar), değilse
+Türkçe Windows ve Excel'in kullandığı Windows-1254 olarak okunur. Büyük dosyalardan örneklem alınır: en fazla
+1.000.000 satır sayılır ve bunlara yayılmış `--sample-size` kadar satır incelenir;
+rapordaki kayıt sayıları örneklemden ölçeklenmiş tahminlerdir.
+
+Rapor atlanan her şeyi nedeniyle listeler: diğer dosya türleri (`.xls`, `.docx`, `.pdf`,
+…), sembolik bağlantılar ve bağlantı noktaları, aygıt ve kanallar, diskte olmayan bulut
+dosyaları, okuma izni olmayan dosyalar ve bir sınırı aşan dosyalar. Sınırlar: CSV, metin
+ve JSON dosyaları için 200 MiB; XLSX dosyası için 50 MiB, ayrıca zip bombasına karşı
+denetim (10.000 üye, açılmış 500 MiB, sıkıştırma oranı 100); JSON'da 64 iç içe seviye;
+kaynak başına 100.000 dosya ve 64 klasör derinliği; dosya ya da sayfa başına 1.000 alan;
+hücre başına 10.000 karakter. Satır, alan ya da hücre sınırına ulaşan veya okunamayan
+bir satıra gelen dosya "kısmen taranan" olarak bildirilir.
 
 ## Çıkış kodları
 
@@ -75,10 +114,12 @@ Komut mesajları ve raporlar Türkçedir; CSV envanteri Türkçe Excel'de doğru
 | 0 | Tarama bitti; `--fail-on` eşiğine ulaşan bulgu yok (ya da `--fail-on` verilmedi). |
 | 1 | `--fail-on` eşiğine ulaşıldı. |
 | 2 | Kullanım veya yapılandırma hatası (hatalı seçenek, eksik ortam değişkeni, argüman olarak verilmiş veritabanı adresi, bir format için eksik ek paket). |
-| 3 | En az bir kaynak hiç okunamadı (bağlantı kurulamadı, yol yok). Bir kaynağın içinde atlanan dosyalar sayılmaz. |
+| 3 | En az bir kaynak hiç okunamadı (bağlantı kurulamadı, yol yok) ya da beklenmeyen bir hata Künye'yi durdurdu. Bir kaynağın içinde atlanan dosyalar sayılmaz. |
 | 130 | Kullanıcı tarafından kesildi (Ctrl+C). |
 
 Birden fazlası geçerliyse 2, 3'ten; 3 de 1'den önce gelir. Rapor yine her şeyi listeler.
+Beklenmeyen bir hata yalnızca türünü yazar, veri içerebilecek mesajını asla yazmaz;
+her adımın dosya, satır ve fonksiyonunu görmek için `KUNYE_DEBUG=1` ayarlayın.
 
 ## Geliştirme
 
@@ -97,6 +138,19 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 
 pytest `--assert=plain` ile çalışır; böylece başarısız bir test, üretilmiş bir değeri CI
 loguna yazamaz. Yerelde ayrıntılı karşılaştırma gerektiğinde `--assert=rewrite` ekleyin.
+
+Komutu denemek için örnek dosyalar:
+
+```
+python scripts/make_samples.py --seed 1 --out samples
+kunye scan samples
+```
+
+`samples/` git tarafından yok sayılır. İçindeki `expected.json` taramanın bildirmesi
+gereken her bulguyu listeler; `tests/test_samples.py` taramayı buna göre denetler.
+Tasarım belgesindeki sınıflandırma benchmark'ı (§7.5, sentetik bir derlem üzerinde alan
+düzeyinde kesinlik ve duyarlılık) testlerle birlikte çalışır:
+`pytest tests/test_benchmark.py`.
 
 Test verisi çalışma anında, sabit seed'li üreteçlerle (`kunye.synthetic`) üretilir. Repoya
 asla gerçek kişisel veri koymayın; kontrol hanesi geçerli bir kimlik numarası, IBAN veya
