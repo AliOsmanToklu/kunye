@@ -19,8 +19,14 @@ from types import MappingProxyType
 from kunye.detectors import DETECTORS, Candidate, DataType, Detector, Strength, Validity
 from kunye.detectors._base import spans_whole
 from kunye.detectors._text import normalize
-from kunye.detectors.hints import CONTRARY_CONTEXT, context_near, is_free_text_name
-from kunye.models import FieldMode
+from kunye.detectors.hints import (
+    CONTRARY_CONTEXT,
+    context_near,
+    is_contrary,
+    is_free_text_name,
+    name_matches,
+)
+from kunye.models import Confidence, Detection, FieldMode, FieldResult, Reason, ReasonCode
 from kunye.sources import FieldRef
 
 # Values that mean "empty", compared after strip().casefold().
@@ -29,6 +35,27 @@ CONTEXT_WINDOW = 40  # characters on each side of a free-text candidate (§7.4)
 FREE_TEXT_SHARE = 0.30  # share of prose values, or of values containing a candidate
 PROSE_MIN_LENGTH = 30  # average length of the prose values
 MAX_SAMPLES = 3  # masked samples per list
+
+# The rule table of design §7.3 and §7.4. v = valid / candidates, r = valid / non_empty,
+# d = distinct valid / valid. Changed only together with the design document.
+MIN_VALID = 5
+HIGH_VALIDITY = 0.90
+MEDIUM_VALIDITY = 0.50
+MIN_RATIO = 0.50
+HINT_MIN_VALIDITY = 0.30
+MIXED_MIN_VALID = 3
+MIXED_FACTOR = 10
+EMAIL_MEDIUM_RATIO = 0.20
+PHONE_FORMATTED_SHARE = 0.50
+PHONE_MEDIUM_VALIDITY = 0.80
+PLATE_HIGH_VALIDITY = 0.80
+PLATE_MEDIUM_VALIDITY = 0.90
+PLATE_MIN_DIVERSITY = 0.50
+LOW_DIVERSITY = 0.20
+LOW_DIVERSITY_MIN_VALID = 20
+TEXT_MIN_CONFIRMED = 3
+TEXT_MIN_PROBABLE = 3
+TEXT_MIN_VALID_SHARE = 0.50
 
 
 class TextVerdict(enum.StrEnum):
@@ -82,6 +109,150 @@ def judge(detector: Detector, text: str, candidate: Candidate) -> TextVerdict | 
     if detector.validate(candidate.value) is not Validity.VALID:
         return None
     return _verdict(detector, text, candidate)
+
+
+class _Via(enum.Enum):
+    """Which line of the table gave a level."""
+
+    VALUES = enum.auto()  # the values' own evidence
+    MIXED = enum.auto()  # a few valid values well above the chance rate (§7.3 low)
+    HINT = enum.auto()  # the field name alone
+
+
+_Level = tuple[Confidence | None, _Via]
+_LOWER = {Confidence.HIGH: Confidence.MEDIUM, Confidence.MEDIUM: Confidence.LOW}
+
+
+def _share(part: int, whole: int) -> float:
+    return part / whole if whole else 0.0
+
+
+def _percent(share: float) -> int:
+    return round(share * 100)
+
+
+def _checksum_level(detector: Detector, valid: int, v: float, r: float, hint: bool) -> _Level:
+    if v >= HIGH_VALIDITY and r >= MIN_RATIO and valid >= MIN_VALID:
+        return Confidence.HIGH, _Via.VALUES
+    if (v >= MEDIUM_VALIDITY and valid >= MIN_VALID) or (
+        hint and v >= HINT_MIN_VALIDITY and valid >= 1
+    ):
+        return Confidence.MEDIUM, _Via.VALUES
+    if valid >= MIXED_MIN_VALID and v >= MIXED_FACTOR * (detector.chance_pass or 0.0):
+        return Confidence.LOW, _Via.MIXED
+    return (Confidence.LOW if hint else None), _Via.HINT
+
+
+def _email_level(valid: int, v: float, r: float, hint: bool) -> _Level:
+    if v >= HIGH_VALIDITY and r >= MIN_RATIO and valid >= MIN_VALID:
+        return Confidence.HIGH, _Via.VALUES
+    if r >= EMAIL_MEDIUM_RATIO and valid >= MIN_VALID:
+        return Confidence.MEDIUM, _Via.VALUES
+    if valid >= 1:
+        return Confidence.LOW, _Via.VALUES
+    return (Confidence.LOW if hint else None), _Via.HINT
+
+
+def _phone_level(valid: int, v: float, r: float, formatted: float, hint: bool) -> _Level:
+    enough = r >= MIN_RATIO and valid >= MIN_VALID
+    if v >= HIGH_VALIDITY and enough and (hint or formatted >= PHONE_FORMATTED_SHARE):
+        return Confidence.HIGH, _Via.VALUES
+    if v >= PHONE_MEDIUM_VALIDITY and enough:
+        return Confidence.MEDIUM, _Via.VALUES
+    return (Confidence.LOW if hint else None), _Via.HINT
+
+
+def _plate_level(valid: int, v: float, r: float, d: float, hint: bool) -> _Level:
+    if hint and v >= PLATE_HIGH_VALIDITY and r >= MIN_RATIO:
+        return Confidence.HIGH, _Via.VALUES
+    if (
+        v >= PLATE_MEDIUM_VALIDITY
+        and r >= MIN_RATIO
+        and valid >= MIN_VALID
+        and d >= PLATE_MIN_DIVERSITY
+    ):
+        return Confidence.MEDIUM, _Via.VALUES
+    return (Confidence.LOW if hint else None), _Via.HINT
+
+
+def classify_structured(
+    detector: Detector, stats: TypeStats, non_empty: int, *, hint: bool, contrary: bool
+) -> tuple[Confidence | None, tuple[Reason, ...]]:
+    """The confidence that a structured field holds ``detector``'s type (§7.3), with
+    the reasons in the documented order; (None, ()) below low."""
+    valid = stats.valid
+    v = _share(valid, stats.candidates)
+    r = _share(valid, non_empty)
+    d = _share(len(stats.distinct), valid)
+    formatted = _share(stats.formatted, valid)
+    checksum = detector.strength is Strength.CHECKSUM
+    if checksum:
+        level, via = _checksum_level(detector, valid, v, r, hint)
+    elif detector.id is DataType.EMAIL:
+        level, via = _email_level(valid, v, r, hint)
+    elif detector.id is DataType.PHONE:
+        level, via = _phone_level(valid, v, r, formatted, hint)
+    else:
+        level, via = _plate_level(valid, v, r, d, hint)
+    if level is None:
+        return None, ()
+
+    reasons: list[Reason] = []
+    if hint:
+        unvalidated = via is _Via.HINT and v < HINT_MIN_VALIDITY
+        code = ReasonCode.HINT_UNVALIDATED if unvalidated else ReasonCode.NAME_HINT
+        reasons.append(Reason(code, {}))
+    if stats.candidates:
+        code = ReasonCode.CHECKSUM_VALID if checksum else ReasonCode.STRUCTURE_VALID
+        params = {"valid": valid, "candidates": stats.candidates, "percent": _percent(v)}
+        reasons.append(Reason(code, params))
+    if valid:
+        reasons.append(Reason(ReasonCode.FILLED_SHARE, {"percent": _percent(r)}))
+        if detector.id is DataType.PHONE:
+            reasons.append(Reason(ReasonCode.FORMATTED_PHONES, {"percent": _percent(formatted)}))
+    if via is _Via.MIXED:
+        reasons.append(Reason(ReasonCode.MIXED_COLUMN, {"valid": valid}))
+    if stats.placeholders:
+        reasons.append(Reason(ReasonCode.PLACEHOLDERS, {"count": stats.placeholders}))
+    # The adjustments lower a level by one and never remove a detection: below low the
+    # reason would explain a level the report does not show.
+    if contrary and level in _LOWER:
+        level = _LOWER[level]
+        reasons.append(Reason(ReasonCode.CONTRARY_NAME, {}))
+    if not hint and d < LOW_DIVERSITY and valid >= LOW_DIVERSITY_MIN_VALID and level in _LOWER:
+        level = _LOWER[level]
+        reasons.append(Reason(ReasonCode.LOW_DIVERSITY, {"percent": _percent(d)}))
+    return level, tuple(reasons)
+
+
+def classify_free_text(
+    detector: Detector, stats: TypeStats
+) -> tuple[Confidence | None, tuple[Reason, ...]]:
+    """The confidence that a free-text field holds ``detector``'s type (§7.4). The rule
+    is the same for every type: the verdicts already weighed each candidate."""
+    del detector  # one rule for every type; kept for symmetry with classify_structured
+    share = _share(stats.text_valid, stats.text_candidates)
+    if stats.confirmed >= TEXT_MIN_CONFIRMED:
+        level = Confidence.HIGH
+    elif stats.confirmed >= 1 or (
+        stats.probable >= TEXT_MIN_PROBABLE and share >= TEXT_MIN_VALID_SHARE
+    ):
+        level = Confidence.MEDIUM
+    elif stats.probable >= 1:
+        level = Confidence.LOW
+    else:
+        return None, ()
+    reasons: list[Reason] = []
+    if stats.confirmed:
+        reasons.append(Reason(ReasonCode.TEXT_CONFIRMED, {"count": stats.confirmed}))
+    if stats.probable:
+        reasons.append(Reason(ReasonCode.TEXT_PROBABLE, {"count": stats.probable}))
+        reasons.append(Reason(ReasonCode.TEXT_VALID_SHARE, {"percent": _percent(share)}))
+    return level, tuple(reasons)
+
+
+def _round(share: float) -> float:
+    return round(share, 4)
 
 
 class FieldAccumulator:
@@ -205,3 +376,73 @@ class FieldAccumulator:
             if self._contains / self._non_empty >= FREE_TEXT_SHARE:
                 return FieldMode.FREE_TEXT
         return FieldMode.STRUCTURED
+
+    def _detection(
+        self, detector: Detector, *, rows_sampled: int, row_estimate: int | None, exact: bool
+    ) -> Detection | None:
+        stats = self._stats[detector.id]
+        figures: dict[str, int | float]
+        if self.mode() is FieldMode.FREE_TEXT:
+            confidence, reasons = classify_free_text(detector, stats)
+            figures = {
+                "candidates": stats.text_candidates,
+                "valid": stats.text_valid,
+                "confirmed": stats.confirmed,
+                "probable": stats.probable,
+                "ignored": stats.ignored,
+            }
+            count, samples = stats.text_values, stats.text_samples
+        else:
+            hint = self.field.hint
+            confidence, reasons = classify_structured(
+                detector,
+                stats,
+                self._non_empty,
+                hint=name_matches(hint, detector.name_hints),
+                contrary=is_contrary(hint),
+            )
+            figures = {
+                "candidates": stats.candidates,
+                "valid": stats.valid,
+                "placeholders": stats.placeholders,
+                "validity": _round(_share(stats.valid, stats.candidates)),
+                "ratio": _round(_share(stats.valid, self._non_empty)),
+                "distinct_ratio": _round(_share(len(stats.distinct), stats.valid)),
+            }
+            if detector.id is DataType.PHONE:
+                figures["formatted"] = stats.formatted
+                figures["service_numbers"] = stats.service_numbers
+            count, samples = stats.valid, stats.samples
+        if confidence is None:
+            return None
+        if not exact and row_estimate is not None and rows_sampled:
+            count = round(count * row_estimate / rows_sampled)
+        return Detection(
+            data_type=detector.id,
+            category=detector.category,
+            special=detector.category.special,
+            confidence=confidence,
+            reasons=reasons,
+            stats=figures,
+            estimated_records=count,
+            samples=tuple(samples),
+        )
+
+    def finish(
+        self, *, rows_sampled: int, row_estimate: int | None, exact: bool
+    ) -> FieldResult | None:
+        """The field's result: every type that reaches low, in detector order; None
+        when none does. Sampled counts are scaled to ``row_estimate``."""
+        detections = tuple(
+            detection
+            for detector in DETECTORS
+            if (
+                detection := self._detection(
+                    detector, rows_sampled=rows_sampled, row_estimate=row_estimate, exact=exact
+                )
+            )
+            is not None
+        )
+        if not detections:
+            return None
+        return FieldResult(self.field.name, self.mode(), self._non_empty, detections)

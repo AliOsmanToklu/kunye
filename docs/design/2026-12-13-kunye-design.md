@@ -360,8 +360,9 @@ numbers without a hint); **low** name hint.
 **Adjustments**, applied after the table:
 
 - Contrary name hint: down one level (never below low).
-- No positive hint and `d < 0.20` with `valid ≥ 20`: down one level ("the same few
-  values repeat: test or default data?").
+- No positive hint and `d < 0.20` with `valid ≥ 20`: down one level, never below low
+  ("the same few values repeat: test or default data?"). An adjustment never removes a
+  detection, and its reason is given only when it lowered the level.
 - A field may carry several detections (e.g. `iletisim` holding phones and e-mails);
   each detection that reaches low or above is reported.
 
