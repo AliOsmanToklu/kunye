@@ -5,6 +5,7 @@ Samples are already-masked strings; no value here is a real or valid number.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from kunye.detectors import DataType
@@ -30,23 +31,35 @@ from kunye.models import (
     Truncation,
 )
 
+STRUCTURED_STATS = {"candidates": 1000, "valid": 982, "validity": 0.982, "ratio": 0.982}
+FREE_TEXT_STATS = {"candidates": 30, "valid": 25, "confirmed": 20, "probable": 2, "ignored": 3}
+FREE_TEXT_REASONS = (
+    Reason(ReasonCode.TEXT_CONFIRMED, {"count": 20}),
+    Reason(ReasonCode.TEXT_PROBABLE, {"count": 2}),
+    Reason(ReasonCode.TEXT_VALID_SHARE, {"percent": 83}),
+)
+
 
 def detection(
     data_type: DataType = DataType.TCKN,
     category: VerbisCategory = VerbisCategory.KIMLIK,
     confidence: Confidence = Confidence.HIGH,
     samples: tuple[str, ...] = ("12*******90", "45*******13"),
+    *,
+    reasons: tuple[Reason, ...] | None = None,
+    stats: Mapping[str, int | float] | None = None,
 ) -> Detection:
     return Detection(
         data_type=data_type,
         category=category,
         special=False,
         confidence=confidence,
-        reasons=(
+        reasons=reasons
+        or (
             Reason(ReasonCode.NAME_HINT, {}),
             Reason(ReasonCode.CHECKSUM_VALID, {"valid": 982, "candidates": 1000, "percent": 98}),
         ),
-        stats={"candidates": 1000, "valid": 982, "validity": 0.982, "ratio": 0.982},
+        stats=stats or STRUCTURED_STATS,
         estimated_records=41230,
         samples=samples,
     )
@@ -105,6 +118,8 @@ def build_report(*, samples: bool = True) -> ScanReport:
                         VerbisCategory.ILETISIM,
                         Confidence.LOW,
                         masked(("a***@***.com",)),
+                        reasons=FREE_TEXT_REASONS,
+                        stats=FREE_TEXT_STATS,
                     ),
                 ),
             ),

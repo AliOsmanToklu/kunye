@@ -86,3 +86,8 @@ def test_every_key_used_in_code_exists_and_params_match() -> None:
                 problems.append(f"{where}: {first.value!r} expects {expected}, got {given}")
     assert calls > 0
     assert problems == []
+
+
+def test_number_and_percent() -> None:
+    assert (i18n.number(41230), i18n.number(7), i18n.percent(98)) == ("41.230", "7", "%98")
+    assert (i18n.number(1_234_567), i18n.number(0), i18n.percent(0)) == ("1.234.567", "0", "%0")
