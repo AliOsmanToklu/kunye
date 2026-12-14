@@ -876,6 +876,10 @@ phases 2 and 3.
   entity bomb, deep JSON, huge cell, symlink, FIFO on Linux).
 - Exit: the generated samples give exactly the expected findings; benchmark targets
   met; thresholds and scores written into §7.
+- **Exit met on 2026-12-14**, released as `0.1.0`: the samples give exactly the
+  findings of their `expected.json`; the benchmark targets are met (§7.5); thresholds
+  and measured scores are in §7; the canary leak test passes for text and JSON, with
+  and without samples. SQLite samples moved to phase 2 with the SQLite source (§10.4).
 
 **Phase 2: databases** (`phase-2/databases`)
 - SQLite, PostgreSQL, MySQL/MariaDB sources; `--db-env`; DSN masking.
