@@ -155,18 +155,18 @@ def test_key_range_sampling_never_exceeds_and_never_repeats(
 ) -> None:
     keys.sort()
     rows = rows_by_key_ranges(_after(keys), (keys[0], keys[-1]), sample_size, "t") if keys else []
-    taken = [row[0] for row in rows]
+    taken = [row[0] for row in rows or ()]  # None: mostly the head, sampled as such
     assert len(taken) <= sample_size and len(taken) == len(set(taken))
     assert set(taken) <= set(keys) and taken == sorted(taken)  # type: ignore[type-var]
     if keys:
         again = rows_by_key_ranges(_after(keys), (keys[0], keys[-1]), sample_size, "t")
-        assert [row[0] for row in again] == taken
+        assert [row[0] for row in again or ()] == taken
 
 
 def test_key_range_sampling_fills_the_sample_from_a_dense_table() -> None:
     keys = list(range(-500, 500))
     rows = rows_by_key_ranges(_after(keys), (-500, 499), 100, "public.t")
-    assert len(rows) == 100
+    assert rows is not None and len(rows) == 100
 
 
 def test_key_starts_are_deterministic_and_spread() -> None:
@@ -272,5 +272,17 @@ def test_key_range_sampling_fills_the_sample_from_dense_keys(
 ) -> None:
     keys = list(range(low, low + sample_size + extra))
     rows = rows_by_key_ranges(_after(keys), (keys[0], keys[-1]), sample_size, name)
+    assert rows is not None  # dense keys always spread
     taken = [row[0] for row in rows]
     assert len(taken) == sample_size and taken == sorted(set(taken))  # type: ignore[type-var]
+
+
+def test_a_spread_that_is_mostly_the_head_is_a_first_rows_sample() -> None:
+    # One far-away key: the key ranges find only it, and topping the sample up from the
+    # lowest keys would make the "spread" the table's head, unflagged.
+    rows = [*_numbered(5000), (10**15, "uzak")]
+    keys = [int(row[0]) for row in rows]  # type: ignore[call-overload]
+    assert rows_by_key_ranges(_after(keys), (0, 10**15), 1000, "t") is None
+    records, stats = _read(_table(_Reader(rows, estimate=5001)), 1000)
+    assert stats == ReadStats(5001, 1000, 5001, None, first_rows=True)
+    assert [record[0][1] for record in records] == [str(index * 1) for index in range(1000)]

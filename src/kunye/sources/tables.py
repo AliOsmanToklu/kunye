@@ -58,7 +58,7 @@ def rows_by_key_ranges(
     bounds: tuple[int, int],
     sample_size: int,
     name: str,
-) -> list[Row]:
+) -> list[Row] | None:
     """A sample of up to ``sample_size`` rows read in chunks that start at keys spread
     over ``bounds``. ``after(start, limit)`` gives at most ``limit`` (key, row) pairs with
     key >= start, in key order. A chunk never starts before the previous one ended, so
@@ -66,7 +66,9 @@ def rows_by_key_ranges(
 
     The last chunk starts early enough to fill up before the highest key, and a sample
     still short is completed from the keys before the first chunk: densely keyed tables
-    always fill the sample."""
+    always fill the sample. When that completion would be most of the sample (the keys
+    cluster at the low end, past a few far-away ones), the sample is really the table's
+    head: None, so that it is taken, and flagged, as one."""
     low, high = bounds
     parts = min(_MAX_PARTS, sample_size)
     chunk = math.ceil(sample_size / parts)
@@ -88,7 +90,10 @@ def rows_by_key_ranges(
             last = key
     if first is not None and first > low and len(rows) < sample_size:
         found = after(low, sample_size - len(rows))[: sample_size - len(rows)]
-        rows[:0] = [row for key, row in found if key < first]
+        before = [row for key, row in found if key < first]
+        if 2 * len(before) > len(rows) + len(before):
+            return None
+        rows[:0] = before
     return rows
 
 
