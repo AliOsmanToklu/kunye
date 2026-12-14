@@ -661,7 +661,7 @@ kunye --version
 |---|---|
 | 0 | Scan finished; nothing at or above `--fail-on` (or no `--fail-on`). |
 | 1 | `--fail-on` threshold reached. |
-| 2 | Usage or configuration error (bad option, missing environment variable, refused positional DSN, missing extra for a format). |
+| 2 | Usage or configuration error (bad option, a `--db-env` variable unset or not a database URL, refused positional DSN or connection string, missing driver extra). |
 | 3 | At least one source could not be read at all (path missing, connection failed, login refused, catalog unreadable). Files and tables skipped inside a source do not count. |
 | 130 | Interrupted (Ctrl+C). |
 
@@ -896,8 +896,10 @@ rows, and a spread sample when it can.
   `sampling.pick` seeded with the table name, each reading the next
   `⌈sample_size / 10⌉` rows from its start. A range starts after the last key of the
   one before, the walk stops past the highest key, and a short sample is topped up
-  from the keys before the first range. The sample never exceeds `sample_size`, never
-  holds a row twice, and is the same on every scan.
+  from the keys before the first range. When the top-up would be most of the sample,
+  the keys are too uneven to spread over, and the table gives its first rows,
+  flagged. The sample never exceeds `sample_size`, never holds a row twice, and is the
+  same on every scan.
 
 **SQLite.**
 
@@ -907,12 +909,16 @@ rows, and a spread sample when it can.
   `unsupported_type`.
 - A file given directly makes a `sqlite` source; one found in a folder is part of the
   `files` source.
-- Opened as a `file:…?mode=ro` URI with `PRAGMA query_only = ON` and a busy timeout of
-  `lock_timeout_ms`. A progress handler, checked every 1 000 VM steps, aborts a
-  statement at its deadline.
+- Opened as a `file:…?mode=ro` URI (a UNC path as `file:////host/share/…`) with
+  `PRAGMA query_only = ON` and a busy timeout of `lock_timeout_ms`. A file in WAL mode
+  with no `-wal` beside it is also opened `immutable=1`, so that no `-wal` or `-shm`
+  appears; with a `-wal` present (a writer has it open) it is read as it is. A
+  progress handler, checked every 1 000 VM steps, aborts a statement at its deadline.
 - Tables from `sqlite_master` (not `sqlite_%`, not virtual); columns from
   `pragma_table_info`, a declared type containing `BLOB` skipped. Values are selected
   as `substr` of text, with blobs as NULL.
+- Rows are counted up to `max_rows_read`; past it, the rowid span is scaled by the
+  density of the first `max_rows_read` rowids, since rowids can be sparse.
 - Sampled by rowid ranges, through an alias (`rowid`, `_rowid_`, `oid`) no column
   hides.
 
@@ -938,6 +944,8 @@ rows, and a spread sample when it can.
 
   A table never analysed gives its first rows, flagged.
 - URL query parameters go to libpq unchanged (`sslmode` defaults to `prefer`).
+- A `SQL_ASCII` database holds bytes in no declared encoding: its text is decoded as
+  UTF-8 with invalid bytes replaced, and table queries are sent as UTF-8 bytes.
 - Errors become codes:
   - `QueryCanceled` → `timeout` (statement);
   - `LockNotAvailable` → `timeout` (lock);

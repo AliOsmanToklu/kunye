@@ -70,7 +70,7 @@ kunye scan klasor/ --fail-on high --quiet    # in CI: exit code 1 on a high find
 kunye scan uygulama/veri.db                  # a SQLite file
 
 pip install "kunye[postgres]"  # or kunye[mysql], or kunye[all] for every extra
-export KUNYE_CRM="postgresql://kunye_okur:PAROLA@db.example.local/crm"
+read -rs KUNYE_CRM && export KUNYE_CRM   # paste postgresql://kunye_okur:…@db.example.local/crm
 kunye scan --db-env KUNYE_CRM --format json --output crm.json
 ```
 
@@ -125,7 +125,10 @@ or a line it cannot parse is reported as read in part.
 
 Put the URL in an environment variable and pass the variable's name with `--db-env`;
 a URL given as an argument is refused, because the shell history would keep the
-password. Percent-encode special characters in the password (`@` as `%40`). A MySQL URL
+password. For the same reason, do not type the URL into an `export` line: read it
+without echo, as above (`read -rs` in bash; in PowerShell,
+`$env:KUNYE_CRM = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString)).Password`),
+or set it from a secrets manager or a file only you can read. Percent-encode special characters in the password (`@` as `%40`). A MySQL URL
 without a database scans every schema except the system ones; a PostgreSQL URL scans
 every schema of its database except `pg_catalog`, `information_schema` and the
 temporary and TOAST schemas.
@@ -150,7 +153,8 @@ How tables are read:
 
 - Every query runs in a read-only transaction whose statement timeout (30 seconds) and
   lock timeout (2 seconds) are set before its first query. The connection itself
-  times out after 10 seconds. Up to 1,000 tables are read per database.
+  times out after 10 seconds. Up to 1,000 tables are read per database URL (a MySQL
+  URL without a database counts the whole server).
 - Only tables: views, materialized views, foreign tables and SQLite virtual tables are
   not read. A partitioned PostgreSQL table is read through its partitions.
 - Values are cut to 10,000 characters by the database, so a huge value never crosses
@@ -158,9 +162,13 @@ How tables are read:
   `geometry`, …) are skipped and listed.
 - Large tables are sampled: PostgreSQL with `TABLESAMPLE SYSTEM … REPEATABLE` when the
   table has statistics (`ANALYZE`), MySQL and MariaDB by ranges of a single-column
-  integer primary key, SQLite by ranges of its rowid. A table without these is sampled
+  integer primary key, SQLite by ranges of its rowid. A table without these, or whose
+  keys are so uneven that the ranges would find little but its first rows, is sampled
   from its first rows, and the report says so: such a sample may not represent the
   whole table.
+- A SQLite file in WAL mode is opened so that no `-wal` or `-shm` file appears beside
+  it. A PostgreSQL database in `SQL_ASCII` is read as UTF-8, with bytes that are not
+  UTF-8 replaced.
 - A table that times out, is locked, is dropped during the scan or cannot be read
   without a permission is skipped and listed, and the scan goes on (the source is
   reported as read in part). A database that cannot be reached, refuses the login or

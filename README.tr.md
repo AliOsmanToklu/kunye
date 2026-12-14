@@ -71,7 +71,7 @@ kunye scan klasor/ --fail-on high --quiet    # CI'da: yüksek güvenli bulgu var
 kunye scan uygulama/veri.db                  # bir SQLite dosyası
 
 pip install "kunye[postgres]"  # ya da kunye[mysql]; tüm ek paketler için kunye[all]
-export KUNYE_CRM="postgresql://kunye_okur:PAROLA@db.example.local/crm"
+read -rs KUNYE_CRM && export KUNYE_CRM   # postgresql://kunye_okur:…@db.example.local/crm adresini yapıştırın
 kunye scan --db-env KUNYE_CRM --format json --output crm.json
 ```
 
@@ -124,7 +124,11 @@ bir satıra gelen dosya "kısmen taranan" olarak bildirilir.
 | MySQL, MariaDB | `mysql://kullanici:parola@sunucu:3306/veritabani` (ya da `mariadb://`) | `mysql` (PyMySQL) |
 
 Adresi bir ortam değişkenine koyun ve değişkenin adını `--db-env` ile verin; argüman
-olarak yazılan adres reddedilir, çünkü parola kabuk geçmişinde kalır. Paroladaki özel
+olarak yazılan adres reddedilir, çünkü parola kabuk geçmişinde kalır. Aynı nedenle
+adresi bir `export` satırına da yazmayın: yukarıdaki gibi ekranda göstermeden okuyun
+(bash'te `read -rs`; PowerShell'de
+`$env:KUNYE_CRM = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString)).Password`)
+ya da bir parola yöneticisinden veya yalnızca sizin okuyabildiğiniz bir dosyadan alın. Paroladaki özel
 karakterleri yüzde kodlamasıyla yazın (`@` yerine `%40`). Veritabanı adı içermeyen bir
 MySQL adresi sistem şemaları dışındaki bütün şemaları tarar; bir PostgreSQL adresi
 veritabanının `pg_catalog`, `information_schema`, geçici ve TOAST şemaları dışındaki
@@ -150,8 +154,9 @@ Tablolar nasıl okunur:
 
 - Her sorgu, ilk sorgusundan önce sorgu zaman aşımı (30 saniye) ve kilit bekleme
   zaman aşımı (2 saniye) ayarlanan salt okunur bir transaction içinde çalışır.
-  Bağlantının kendisi 10 saniyede zaman aşımına uğrar. Bir veritabanından en fazla
-  1.000 tablo okunur.
+  Bağlantının kendisi 10 saniyede zaman aşımına uğrar. Bir veritabanı adresinden en
+  fazla 1.000 tablo okunur (veritabanı adı içermeyen bir MySQL adresinde bu sınır
+  bütün sunucu içindir).
 - Yalnızca tablolar okunur: view, materialized view, foreign table ve SQLite sanal
   tabloları okunmaz. Bölümlenmiş (partitioned) bir PostgreSQL tablosu bölümleri
   üzerinden okunur.
@@ -160,9 +165,13 @@ Tablolar nasıl okunur:
   `geometry`, …) atlanır ve listelenir.
 - Büyük tablolardan örnek alınır: PostgreSQL'de tablonun istatistiği varsa (`ANALYZE`)
   `TABLESAMPLE SYSTEM … REPEATABLE` ile, MySQL ve MariaDB'de tek sütunlu tamsayı birincil
-  anahtarın aralıklarıyla, SQLite'ta rowid aralıklarıyla. Bunlar olmayan bir tablonun
-  örneği ilk satırlarından alınır ve rapor bunu belirtir: böyle bir örnek tablonun
-  tamamını temsil etmeyebilir.
+  anahtarın aralıklarıyla, SQLite'ta rowid aralıklarıyla. Bunlar olmayan ya da
+  anahtarları aralıkların neredeyse yalnızca ilk satırları bulacağı kadar dengesiz
+  dağılmış bir tablonun örneği ilk satırlarından alınır ve rapor bunu belirtir: böyle
+  bir örnek tablonun tamamını temsil etmeyebilir.
+- WAL kipindeki bir SQLite dosyası, yanında `-wal` ya da `-shm` dosyası oluşmayacak
+  biçimde açılır. `SQL_ASCII` kodlamalı bir PostgreSQL veritabanı UTF-8 olarak okunur;
+  UTF-8 olmayan baytlar yer tutucu karakterle değiştirilir.
 - Zaman aşımına uğrayan, kilitli olan, tarama sırasında silinen ya da yetki olmadan
   okunamayan bir tablo atlanır ve listelenir; tarama sürer (kaynak kısmen okundu
   olarak bildirilir). Ulaşılamayan, girişi reddeden ya da tablo listesi okunamayan bir
