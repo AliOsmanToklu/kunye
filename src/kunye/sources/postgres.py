@@ -12,6 +12,11 @@ sample spans the sampled blocks instead of being the first block's neighbours.
 Values are cut in SQL (`left(col::text, N + 1)`), identifiers pass through
 `sql.Identifier` only, and driver messages, which can quote the DSN or SQL, become
 codes and are never shown.
+
+A SQL_ASCII database (initdb's default under the C locale) stores bytes in no declared
+encoding, and psycopg would encode queries as ASCII and return text as bytes. On such a
+connection text is decoded as UTF-8 with invalid bytes replaced, and table queries are
+sent as UTF-8 bytes, the encoding identifiers were most likely created in.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from typing import Any
 
 import psycopg
 from psycopg import sql
+from psycopg.adapt import Buffer, Loader
 
 from kunye.limits import Limits
 from kunye.models import ErrorCode, SkipCode, Skipped, SourceKind, Truncation
@@ -50,9 +56,13 @@ _SYSTEM_SCHEMAS = ["pg_catalog", "information_schema"]
 _COLUMNS = """
 SELECT table_schema, table_name, column_name, udt_name
 FROM information_schema.columns
-WHERE table_schema = ANY (%s)
+WHERE table_schema <> ALL (%s)
+  AND table_schema NOT LIKE %s
+  AND table_schema NOT LIKE %s
 ORDER BY table_schema, table_name, ordinal_position
 """
+_SYSTEM_PATTERNS = ("pg\\_toast%", "pg\\_temp%")  # LIKE patterns, "_" escaped
+_TEXT_TYPES = ("text", "varchar", "bpchar", "name")
 _MIN_BLOCKS = 10  # a block sample this small rarely comes back empty
 _TIMEOUTS = "SELECT set_config('statement_timeout', %s, true), set_config('lock_timeout', %s, true)"
 
@@ -75,6 +85,13 @@ def _connect_error(error: psycopg.Error) -> ErrorCode:
     return ErrorCode.CONNECTION_FAILED
 
 
+class _LenientText(Loader):
+    """Text from a SQL_ASCII database: UTF-8, with any byte that is not replaced."""
+
+    def load(self, data: Buffer) -> str:
+        return bytes(data).decode("utf-8", "replace")
+
+
 def postgres_skip(error: Exception) -> SkipError | None:
     if isinstance(error, psycopg.errors.QueryCanceled):
         return SkipError(SkipCode.TIMEOUT, {"limit": "statement_timeout_ms"})
@@ -95,6 +112,7 @@ class PostgresSource:
         self._dsn = dsn
         self._limits = limits
         self._connection: psycopg.Connection[Any] | None = None
+        self.sql_ascii = False  # set on connecting
 
     def __enter__(self) -> PostgresSource:
         try:
@@ -106,6 +124,10 @@ class PostgresSource:
         except psycopg.Error as error:
             raise SourceError(_connect_error(error)) from None
         connection.read_only = True  # every transaction it begins is READ ONLY
+        self.sql_ascii = connection.info.encoding == "ascii"
+        if self.sql_ascii:
+            for name in _TEXT_TYPES:
+                connection.adapters.register_loader(name, _LenientText)
         self._connection = connection
         return self
 
@@ -136,10 +158,10 @@ class PostgresSource:
         limits = self._limits
         try:
             with self.transaction() as cursor:
-                patterns = ("pg\\_toast%", "pg\\_temp%")
-                cursor.execute(_TABLES, (_SYSTEM_SCHEMAS, *patterns, limits.max_tables + 1))
+                system = (_SYSTEM_SCHEMAS, *_SYSTEM_PATTERNS)
+                cursor.execute(_TABLES, (*system, limits.max_tables + 1))
                 tables = cursor.fetchall()
-                cursor.execute(_COLUMNS, (sorted({row[0] for row in tables}),))
+                cursor.execute(_COLUMNS, system)
                 listed = cursor.fetchall()
         except psycopg.Error:
             raise SourceError(ErrorCode.READ_ERROR) from None
@@ -209,6 +231,7 @@ class _Reader:
 
     def _fetch(self, query: sql.Composed, params: tuple[object, ...]) -> list[Row]:
         with self._source.transaction() as cursor:
-            cursor.execute(query, params)
+            # SQL_ASCII: UTF-8 bytes, which psycopg makes when given no connection.
+            cursor.execute(query.as_bytes(None) if self._source.sql_ascii else query, params)
             rows: list[Row] = cursor.fetchall()
         return rows

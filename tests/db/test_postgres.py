@@ -32,6 +32,7 @@ from kunye.scan import ScanOptions, _Scan, scan
 from kunye.sources import Container, ReadStats, Record
 from kunye.sources.dsn import parse_dsn
 from kunye.sources.postgres import PostgresSource, postgres_skip
+from tests.db.conftest import schema_name
 
 pytestmark = [
     pytest.mark.enable_socket,
@@ -414,3 +415,44 @@ def test_catalog_failures_missing_password_and_wide_tables(
     assert (source.status, source.error) == (SourceStatus.FAILED, ErrorCode.READ_ERROR)
     with pytest.raises(RuntimeError):
         PostgresSource(parse_dsn(url), Limits()).transaction().__enter__()
+
+
+@pytest.fixture
+def ascii_db(postgres_url: str) -> Iterator[str]:
+    """A fresh SQL_ASCII database (initdb's default under the C locale), dropped after."""
+    name = schema_name()
+    with _admin(postgres_url) as admin:
+        admin.execute(
+            sql.SQL(
+                "CREATE DATABASE {} ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C'"
+                " TEMPLATE template0"
+            ).format(sql.Identifier(name))
+        )
+    try:
+        yield postgres_url.rsplit("/", 1)[0] + "/" + name
+    finally:
+        with _admin(postgres_url) as admin:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
+def test_a_sql_ascii_database_is_read(ascii_db: str) -> None:
+    rng = random.Random(17)
+    numbers = [(synthetic.tckn(rng),) for _ in range(50)]
+    table = "m\u00fc\u015fteri"
+    with _admin(ascii_db) as admin:
+        # The server keeps bytes as they come; psycopg would encode this text as ASCII.
+        admin.execute(f'CREATE TABLE "{table}" ("ad\u0131" text, tc_kimlik text)'.encode())
+        with admin.cursor() as cursor:
+            insert = f"INSERT INTO \"{table}\" VALUES (E'Ay\\xfee', %s)".encode()
+            cursor.executemany(insert, numbers)
+    source = _scan(ascii_db)
+    assert (source.status, source.error) == (SourceStatus.OK, None)
+    [container] = source.containers
+    assert container.name == f"public.{table}"
+    found = {
+        (field.name, item.data_type) for field in container.fields for item in field.detections
+    }
+    assert ("tc_kimlik", DataType.TCKN) in found
+    records, _ = _read(ascii_db, f"public.{table}")
+    assert [ref.name for ref, _ in records[0]] == ["ad\u0131", "tc_kimlik"]
+    assert records[0][0][1] == "Ay\ufffde"  # a byte that is not UTF-8 is replaced
