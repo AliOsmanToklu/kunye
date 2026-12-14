@@ -716,8 +716,10 @@ ruff format --check . && ruff check . && mypy && pytest --cov --cov-fail-under=9
 - Local working notes and tool settings are excluded through `.git/info/exclude`, so no
   tracked file names them.
 - Test data comes from `kunye.synthetic` at run time with fixed seeds;
-  `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL, TXT
-  and SQLite samples plus an `expected.json` manifest of what each field holds.
+  `scripts/make_samples.py --seed N --out samples/` writes CSV, XLSX, JSON, JSONL and
+  TXT samples (and a legacy `.xls` that must be skipped) plus an `expected.json`
+  manifest of every finding a scan must report; `tests/test_samples.py` holds the scan
+  to it. SQLite samples arrive with the SQLite source in phase 2.
 - No valid identity number, IBAN or card number, and no real-looking phone number, is
   written into a tracked file, even in tests; the repo-hygiene test (T11) enforces it
   over every file git would commit (`git ls-files --cached --others --exclude-standard`).

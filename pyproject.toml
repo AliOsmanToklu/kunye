@@ -97,8 +97,9 @@ ignore = [
 # synthetic test data: non-cryptographic randomness is the point
 "src/kunye/synthetic.py" = ["S311"]
 "src/kunye/corpus.py" = ["S311"]
+"scripts/**" = ["S311"]
 
 [tool.mypy]
 strict = true
 python_version = "3.11"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
