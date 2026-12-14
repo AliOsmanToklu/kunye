@@ -96,7 +96,7 @@ class XlsxSheet:
             first = next(rows, None)
             if first is None:
                 return False, 0, None
-            has_header = looks_like_header(_texts(first))
+            has_header = looks_like_header(_texts(first[: self._limits.max_fields]))
             count = 0 if has_header else 1
             for _ in rows:
                 if count == self._limits.max_rows_read:
@@ -106,14 +106,18 @@ class XlsxSheet:
 
     def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
         has_header, count, truncated = self._count()
-        columns = Columns([], self._limits.max_cell_chars)
+        limits = self._limits
+        columns = Columns([], limits.max_cell_chars, max_fields=limits.max_fields)
         sampled = 0
         with self._rows() as rows:
             if has_header:
-                columns = Columns(_texts(next(rows)), self._limits.max_cell_chars)
+                header = _texts(next(rows))
+                columns = Columns(header, limits.max_cell_chars, max_fields=limits.max_fields)
             for row in take(rows, pick(count, sample_size, self.name)):
                 sampled += 1
                 yield columns.record(_texts(row))
+        if truncated is None and columns.too_wide:
+            truncated = Truncation.MAX_FIELDS
         if truncated is None and columns.clipped:
             truncated = Truncation.MAX_CELL_CHARS
         return ReadStats(count, sampled, count, truncated)

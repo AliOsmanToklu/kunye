@@ -61,7 +61,7 @@ def test_field_names_dedupe_and_fill() -> None:
 
 
 def test_columns_name_widen_and_clip() -> None:
-    columns = Columns(["Ad", " ", "Ad"], max_chars=3)
+    columns = Columns(["Ad", " ", "Ad"], max_chars=3, max_fields=1000)
     assert columns.record(["Ayşe"]) == [
         (FieldRef("Ad", "Ad"), "Ayş"),
         (FieldRef("Sütun 2", ""), None),
@@ -75,9 +75,18 @@ def test_columns_name_widen_and_clip() -> None:
 
 
 def test_columns_without_header_do_not_clip_short_cells() -> None:
-    columns = Columns([], max_chars=10)
+    columns = Columns([], max_chars=10, max_fields=1000)
     assert columns.record([None, "x"]) == [
         (FieldRef("Sütun 1", ""), None),
         (FieldRef("Sütun 2", ""), "x"),
     ]
     assert not columns.clipped
+
+
+def test_columns_keep_at_most_max_fields() -> None:
+    columns = Columns(["a", "b", "c"], 100, max_fields=2)
+    assert [field.name for field, _ in columns.record(["1", "2", "3", "4"])] == ["a", "b"]
+    assert columns.too_wide
+    narrow = Columns(["a", "b"], 100, max_fields=2)
+    narrow.record(["1", "2"])
+    assert not narrow.too_wide

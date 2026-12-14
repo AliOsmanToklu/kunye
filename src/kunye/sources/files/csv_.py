@@ -13,6 +13,7 @@ import io
 import itertools
 from collections import Counter
 from collections.abc import Generator, Iterable, Iterator
+from typing import TextIO
 
 from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
@@ -49,6 +50,20 @@ def sniff_delimiter(sample: str) -> str:
         if best is None or score > best:
             best, choice = score, delimiter
     return choice
+
+
+class _LineTooLong(csv.Error):
+    """A physical line longer than any row within the limits can be."""
+
+
+def _lines(stream: TextIO, limits: Limits) -> Iterator[str]:
+    """The stream's lines, read with a bound: a row holds at most ``max_fields`` cells
+    of ``max_cell_chars`` each, so a longer line is not read whole (design §8.2 T4)."""
+    bound = limits.max_fields * (limits.max_cell_chars + 1)
+    while line := stream.readline(bound + 1):
+        if len(line) > bound:
+            raise _LineTooLong
+        yield line
 
 
 def _filled(rows: Iterable[list[str]]) -> Iterator[list[str]]:
@@ -90,11 +105,11 @@ class CsvContainer:
         to the row limit), and why the count stopped short of the end, if it did."""
         has_header, count = False, 0
         with self._open(encoding) as bounded:
-            rows = _filled(csv.reader(bounded.stream, delimiter=delimiter))
+            rows = _filled(csv.reader(_lines(bounded.stream, self._limits), delimiter=delimiter))
             try:
                 first = next(rows, None)
                 if first is not None:
-                    has_header = looks_like_header(first)
+                    has_header = looks_like_header(first[: self._limits.max_fields])
                     count = 0 if has_header else 1
                 for _ in rows:
                     if count == self._limits.max_rows_read:
@@ -109,17 +124,21 @@ class CsvContainer:
         delimiter = self._delimiter(encoding)
         has_header, count, truncated = self._count(encoding, delimiter)
         sampled = 0
-        columns = Columns([], self._limits.max_cell_chars)
+        limits = self._limits
+        columns = Columns([], limits.max_cell_chars, max_fields=limits.max_fields)
         with self._open(encoding) as bounded:
-            rows = _filled(csv.reader(bounded.stream, delimiter=delimiter))
+            rows = _filled(csv.reader(_lines(bounded.stream, limits), delimiter=delimiter))
             try:
                 if has_header:
-                    columns = Columns(next(rows, []), self._limits.max_cell_chars)
+                    header = next(rows, [])
+                    columns = Columns(header, limits.max_cell_chars, max_fields=limits.max_fields)
                 for row in take(rows, pick(count, sample_size, self._found.name)):
                     sampled += 1
                     yield columns.record(row)
             except csv.Error:  # the file changed between the two passes
                 truncated = truncated or Truncation.PARSE_ERROR
+        if truncated is None and columns.too_wide:
+            truncated = Truncation.MAX_FIELDS
         if truncated is None and columns.clipped:
             truncated = Truncation.MAX_CELL_CHARS
         return ReadStats(count, sampled, count, truncated)

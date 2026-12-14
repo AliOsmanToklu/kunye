@@ -232,3 +232,29 @@ def test_carriage_return_line_ends_keep_their_delimiter(tmp_path: Path) -> None:
     records, _ = drain(_csv(_write_lines(tmp_path / "mac.csv", lines, newline="\r")))
     assert _names(records) == ["Ad", "Not", "Şehir"]
     assert len(records) == 20
+
+
+def test_rows_wider_than_max_fields_are_cut(tmp_path: Path) -> None:
+    header = ";".join(f"a{index}" for index in range(50))
+    rows = [";".join("x" for _ in range(50)) for _ in range(3)]
+    records, stats = drain(
+        _csv(_write_lines(tmp_path / "genis.csv", [header, *rows]), Limits(max_fields=5))
+    )
+    assert {len(record) for record in records} == {5}
+    assert _names(records) == ["a0", "a1", "a2", "a3", "a4"]
+    assert stats.truncated is Truncation.MAX_FIELDS
+    headerless = [";".join("1" for _ in range(5000)) for _ in range(2)]
+    path = _write_lines(tmp_path / "basliksiz.csv", headerless)
+    records, stats = drain(_csv(path, Limits(max_fields=10)))
+    assert {len(record) for record in records} == {10}
+    assert stats.truncated is Truncation.MAX_FIELDS
+
+
+def test_a_line_too_long_for_the_limits_stops_the_read(tmp_path: Path) -> None:
+    # max_fields cells of max_cell_chars each, plus separators: 2 * (10 + 1) characters.
+    lines = ["a;b", "x;y", "z" * 100, "u;v"]
+    records, stats = drain(
+        _csv(_write_lines(tmp_path / "uzun.csv", lines), Limits(max_fields=2, max_cell_chars=10))
+    )
+    assert (stats.rows_read, stats.truncated) == (1, Truncation.PARSE_ERROR)
+    assert column(records, "a") == ["x"]

@@ -81,14 +81,17 @@ def field_names(header: Sequence[str | None], width: int) -> list[str]:
 
 class Columns:
     """The fields of a table read row by row (CSV, a sheet): named from the header,
-    widened when a row is longer, every record as wide as the fields known so far.
-    Blank cells become None and the others are clipped to ``max_chars``."""
+    widened when a row is longer, every record as wide as the fields known so far, and
+    never wider than ``max_fields``. Blank cells become None and the others are clipped
+    to ``max_chars``."""
 
-    def __init__(self, header: Sequence[str | None], max_chars: int) -> None:
-        self._header = list(header)
+    def __init__(self, header: Sequence[str | None], max_chars: int, *, max_fields: int) -> None:
+        self._header = list(header[:max_fields])
         self._max_chars = max_chars
+        self._max_fields = max_fields
         self._fields: list[FieldRef] = []
         self.clipped = False  # whether any cell was cut
+        self.too_wide = len(header) > max_fields  # whether any row had more fields
 
     def _widen(self, width: int) -> None:
         names = field_names(self._header, width)
@@ -97,6 +100,9 @@ class Columns:
         self._fields = [FieldRef(name, hint) for name, hint in zip(names, hints, strict=True)]
 
     def record(self, row: Sequence[str | None]) -> Record:
+        if len(row) > self._max_fields:
+            self.too_wide = True
+            row = row[: self._max_fields]
         width = max(len(row), len(self._header))
         if width > len(self._fields):
             self._widen(width)
