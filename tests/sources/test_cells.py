@@ -5,7 +5,8 @@ import random
 import pytest
 
 from kunye import synthetic
-from kunye.sources.cells import cell_text, clip, field_names, looks_like_header
+from kunye.sources import FieldRef
+from kunye.sources.cells import Columns, cell_text, clip, field_names, looks_like_header
 
 
 @pytest.mark.parametrize(
@@ -57,3 +58,26 @@ def test_field_names_dedupe_and_fill() -> None:
     ]
     assert field_names(["A", "A (2)", "A"], 3) == ["A", "A (2)", "A (3)"]
     assert field_names([" Ad "], 1) == ["Ad"]
+
+
+def test_columns_name_widen_and_clip() -> None:
+    columns = Columns(["Ad", " ", "Ad"], max_chars=3)
+    assert columns.record(["Ayşe"]) == [
+        (FieldRef("Ad", "Ad"), "Ayş"),
+        (FieldRef("Sütun 2", ""), None),
+        (FieldRef("Ad (2)", "Ad"), None),
+    ]
+    assert columns.clipped
+    wide = columns.record(["a", "", "b", "c"])
+    assert [field for field, _ in wide][3] == FieldRef("Sütun 4", "")
+    assert [cell for _, cell in wide] == ["a", None, "b", "c"]
+    assert len(columns.record([])) == 4  # a narrower row keeps every known field
+
+
+def test_columns_without_header_do_not_clip_short_cells() -> None:
+    columns = Columns([], max_chars=10)
+    assert columns.record([None, "x"]) == [
+        (FieldRef("Sütun 1", ""), None),
+        (FieldRef("Sütun 2", ""), "x"),
+    ]
+    assert not columns.clipped

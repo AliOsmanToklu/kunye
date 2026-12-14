@@ -13,8 +13,8 @@ from collections.abc import Generator, Iterable, Iterator
 
 from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
-from kunye.sources import FieldRef, ReadStats, Record
-from kunye.sources.cells import clip, field_names, looks_like_header
+from kunye.sources import ReadStats, Record
+from kunye.sources.cells import Columns, looks_like_header
 from kunye.sources.files._io import BoundedText, detect_encoding, open_text
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
@@ -83,33 +83,18 @@ class CsvContainer:
         encoding = detect_encoding(self._found.path)
         delimiter = self._delimiter(encoding)
         has_header, count, truncated = self._count(encoding, delimiter)
-        header: list[str] = []
-        fields: list[FieldRef] = []
-        sampled, clipped = 0, False
+        sampled = 0
+        columns = Columns([], self._limits.max_cell_chars)
         with self._open(encoding) as bounded:
             rows = _filled(csv.reader(bounded.stream, delimiter=delimiter))
             try:
                 if has_header:
-                    header = next(rows, [])
+                    columns = Columns(next(rows, []), self._limits.max_cell_chars)
                 for row in take(rows, pick(count, sample_size, self._found.name)):
-                    if len(row) > len(fields):
-                        fields = self._fields(header, len(row))
-                    record: list[tuple[FieldRef, str | None]] = []
-                    for index, field in enumerate(fields):
-                        cell = row[index] if index < len(row) else ""
-                        text, cut = clip(cell, self._limits.max_cell_chars)
-                        clipped = clipped or cut
-                        record.append((field, text or None))
                     sampled += 1
-                    yield record
+                    yield columns.record(row)
             except csv.Error:  # the file changed between the two passes
                 truncated = truncated or Truncation.PARSE_ERROR
-        if truncated is None and clipped:
+        if truncated is None and columns.clipped:
             truncated = Truncation.MAX_CELL_CHARS
         return ReadStats(count, sampled, count, truncated)
-
-    @staticmethod
-    def _fields(header: list[str], width: int) -> list[FieldRef]:
-        names = field_names(header, max(width, len(header)))
-        hints = [cell.strip() for cell in header] + [""] * (len(names) - len(header))
-        return [FieldRef(name, hint) for name, hint in zip(names, hints, strict=True)]

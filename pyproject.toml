@@ -28,6 +28,10 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# XLSX: openpyxl parses the sheets; with defusedxml installed it refuses XML entity
+# tricks (billion laughs, external entities).
+xlsx = ["openpyxl>=3.1.5", "defusedxml>=0.7.1"]
+all = ["kunye[xlsx]"]
 dev = [
     "pytest>=9.2,<10",
     "pytest-cov>=7.1",
@@ -37,6 +41,9 @@ dev = [
     "mypy>=2.4,<3",
     "jsonschema>=4.23",
     "types-jsonschema",
+    "openpyxl>=3.1.5",
+    "defusedxml>=0.7.1",
+    "types-openpyxl",
 ]
 
 [project.scripts]

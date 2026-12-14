@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from kunye.detectors import DETECTORS, whole_value
 from kunye.detectors._text import normalize
 from kunye.i18n import t
+from kunye.sources import FieldRef, Record
 
 # Integral floats up to this size are printed as integers: 5551110000.0 → "5551110000"
 # (a phone stored as a number in Excel). Beyond it a float has lost digits anyway.
@@ -76,3 +77,34 @@ def field_names(header: Sequence[str | None], width: int) -> list[str]:
         used.add(name)
         names.append(name)
     return names
+
+
+class Columns:
+    """The fields of a table read row by row (CSV, a sheet): named from the header,
+    widened when a row is longer, every record as wide as the fields known so far.
+    Blank cells become None and the others are clipped to ``max_chars``."""
+
+    def __init__(self, header: Sequence[str | None], max_chars: int) -> None:
+        self._header = list(header)
+        self._max_chars = max_chars
+        self._fields: list[FieldRef] = []
+        self.clipped = False  # whether any cell was cut
+
+    def _widen(self, width: int) -> None:
+        names = field_names(self._header, width)
+        hints = [(cell or "").strip() for cell in self._header]
+        hints += [""] * (width - len(hints))
+        self._fields = [FieldRef(name, hint) for name, hint in zip(names, hints, strict=True)]
+
+    def record(self, row: Sequence[str | None]) -> Record:
+        width = max(len(row), len(self._header))
+        if width > len(self._fields):
+            self._widen(width)
+        record: list[tuple[FieldRef, str | None]] = []
+        for index, field in enumerate(self._fields):
+            cell = row[index] if index < len(row) else None
+            if cell:
+                cell, cut = clip(cell, self._max_chars)
+                self.clipped = self.clipped or cut
+            record.append((field, cell or None))
+        return record
