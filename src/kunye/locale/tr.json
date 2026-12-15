@@ -183,5 +183,6 @@
   "inventory.column.tarama_tarihi": "Tarama Tarihi",
   "inventory.yes": "Evet",
   "inventory.no": "Hayır",
-  "inventory.sheet": "Envanter"
+  "inventory.sheet": "Envanter",
+  "report.pdf_footer": "Gizli · sayfa {page}"
 }

@@ -33,11 +33,13 @@ classifiers = [
 xlsx = ["openpyxl>=3.1.5", "defusedxml>=0.7.1"]
 # HTML report: jinja2 with autoescaping.
 html = ["jinja2>=3.1"]
+# PDF report: fpdf2, pure Python (no browser or system libraries).
+pdf = ["fpdf2>=2.8"]
 # Database servers: psycopg 3 with its bundled libpq; PyMySQL with cryptography, which
 # MySQL 8's caching_sha2_password login needs over a plain TCP connection.
 postgres = ["psycopg[binary]>=3.2"]
 mysql = ["PyMySQL[rsa]>=1.1"]
-all = ["kunye[xlsx,html,postgres,mysql]"]
+all = ["kunye[xlsx,html,pdf,postgres,mysql]"]
 dev = [
     "pytest>=9.2,<10",
     "pytest-cov>=7.1",
@@ -54,6 +56,8 @@ dev = [
     "PyMySQL[rsa]>=1.1",
     "types-PyMySQL",
     "jinja2>=3.1",
+    "fpdf2>=2.8",
+    "pypdf>=5",
 ]
 
 [project.scripts]
@@ -66,7 +70,7 @@ version = { attr = "kunye.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-kunye = ["py.typed", "locale/*.json", "report/templates/*.j2"]
+kunye = ["py.typed", "locale/*.json", "report/templates/*.j2", "report/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
