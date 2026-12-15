@@ -644,6 +644,10 @@ kunye --version
 - Progress goes to stderr in Turkish; `--quiet` silences it.
 - Sources may follow options (`kunye scan a --quiet b`): `scan` parses its arguments
   intermixed.
+- Phase 3 adds `--format html|pdf|csv|xlsx`, `s3://bucket/prefix` sources and
+  `kunye compare OLD NEW [--format text|json] [--output FILE] [--fail-on LEVEL]`
+  (`schemas/compare.v1.json`); any other URL, and an `s3://` URL with user info, a port,
+  a query or a fragment, is a usage error (2) that does not repeat it.
 - Phase 1 ships `--format text|json` and file and folder sources; a source written as a
   URL is a usage error (2) that does not repeat it. Phase 2 adds SQLite files and
   `--db-env`: positional sources are scanned first, then the databases in `--db-env`
@@ -1006,6 +1010,14 @@ and the user's configured region. Only `ListObjectsV2` and `GetObject`; the READ
 the minimal read-only IAM policy. Objects go through the same parsers from bounded
 memory buffers. Tests use moto only.
 
+As built (phase 3): containers are named by their keys; keys ending in `/`, VCS folders
+and `--exclude` matches are passed over and `max_files` bounds the listing; a text object
+is fetched with a range one byte past `max_file_bytes` (read in part above it), a JSON
+object above that limit and a workbook above `max_zip_bytes` are skipped unread, and a
+workbook is fetched once for all its sheets. SQLite objects are listed as unsupported.
+Listing errors fail the source (`not_found`, `permission_denied`, `auth_failed`,
+`connection_failed`, `read_error`); a failing `GetObject` skips that object.
+
 ## 13. Phases
 
 Each phase is one branch and one pull request with small, focused commits. Creating the
@@ -1062,6 +1074,10 @@ phases 2 and 3.
   with moto tests.
 - Canary test extended to every format; CSV-injection test; manual check that the CSV
   opens correctly in Turkish Excel.
+- **Exit met locally on 2026-12-15**, released as `0.3.0`: the canary covers text, JSON,
+  HTML, PDF, CSV, XLSX and the scan of a folder of samples; the CSV-injection test passes;
+  the samples (without `crm.db`) give the same findings from moto S3 as from disk. The
+  manual Turkish Excel check is the owner's, and the CI jobs wait for a push.
 
 **Phase 4: integration** (one short design each)
 - kale `data.discover` adapter, in the kale repository (§9.5).

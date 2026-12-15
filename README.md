@@ -2,14 +2,15 @@
 
 [Türkçe](README.tr.md)
 
-Künye finds personal data in an organisation's files and databases and writes an
+Künye finds personal data in an organisation's files, databases and S3 buckets and writes an
 inventory a KVKK officer can work from: which field holds which kind of personal data,
 roughly how many records, and how sure the finding is. It runs on your own machine and
 network. Nothing it reads leaves the organisation, and its reports never contain the
 values themselves.
 
-> **Status: 0.2.0.** Künye scans files and folders, SQLite files, and PostgreSQL, MySQL
-> and MariaDB databases. HTML, PDF, CSV and XLSX reports come next.
+> **Status: 0.3.0.** Künye scans files and folders, SQLite files, S3 buckets, and
+> PostgreSQL, MySQL and MariaDB databases. It reports as text, JSON, HTML or PDF, writes
+> a VERBİS-oriented inventory as CSV or XLSX, and compares two scans.
 
 ## What it detects
 
@@ -41,9 +42,12 @@ These are the rules Künye is built to.
   masked, and a JSON key that is a value is shown as `*` (`$.personel.*.eposta`).
 - A report written with `--output` is readable by its owner only (mode 0600 on Linux
   and macOS): it says where personal data is.
+- The HTML report is one file with no script and no external resource.
 - Künye writes nothing but that report. It never follows a symbolic link and never
   opens a cloud file that is not on the disk, since that would start a download.
-- No cache and no temporary files; values are held in memory only as long as needed.
+- No cache and no temporary files holding data; values are held in memory only as long
+  as needed (the XLSX writer uses a temporary file for the inventory, which holds no
+  values).
 - Databases are read in read-only transactions with statement and lock timeouts and
   sampling, never by fetching whole tables. Künye sends nothing but `SELECT` and its
   own session settings.
@@ -63,11 +67,19 @@ and recipients are left for you to fill in. Its output is not legal advice.
 ## Usage
 
 ```
-pip install "kunye[xlsx]"     # the xlsx extra reads Excel workbooks
+pip install "kunye[xlsx]"     # the xlsx extra reads and writes Excel workbooks
 kunye scan klasor/
 kunye scan klasor/ ortak/musteriler.csv --format json --output rapor.json
 kunye scan klasor/ --fail-on high --quiet    # in CI: exit code 1 on a high finding
 kunye scan uygulama/veri.db                  # a SQLite file
+
+pip install "kunye[pdf]"       # or kunye[html]; csv and json need nothing
+kunye scan klasor/ --format pdf --output rapor.pdf
+kunye scan klasor/ --format csv --output envanter.csv
+kunye compare onceki.json simdiki.json --fail-on high   # two --format json reports
+
+pip install "kunye[s3]"
+kunye scan s3://kova-adi/onek/
 
 pip install "kunye[postgres]"  # or kunye[mysql], or kunye[all] for every extra
 read -rs KUNYE_CRM && export KUNYE_CRM   # paste postgresql://kunye_okur:…@db.example.local/crm
@@ -76,9 +88,9 @@ kunye scan --db-env KUNYE_CRM --format json --output crm.json
 
 | Option | Meaning |
 |---|---|
-| `SOURCE ...` | Files or folders to scan, SQLite files included; folders are walked recursively. |
+| `SOURCE ...` | Files or folders to scan, SQLite files included (folders are walked recursively), or `s3://bucket/prefix`. |
 | `--db-env VARIABLE` | The name of an environment variable holding a database URL; repeatable. Databases are scanned after the files and folders. |
-| `--format text\|json` | The report format: Turkish text (default) or JSON (`schemas/report.v1.json`). |
+| `--format text\|json\|html\|pdf\|csv\|xlsx` | The report format: Turkish text (default), JSON (`schemas/report.v1.json`), HTML or PDF for people, CSV or XLSX for the inventory (see Reports). `pdf` and `xlsx` need `--output`. |
 | `--output FILE` | Write the report to FILE instead of the screen. |
 | `--sample-size N` | Rows examined per file, sheet or table, 1–100,000 (default 1,000). |
 | `--no-samples` | Leave masked samples out of the report. |
@@ -86,8 +98,41 @@ kunye scan --db-env KUNYE_CRM --format json --output crm.json
 | `--exclude PATTERN` | Skip files and folders matching this glob; repeatable. `.git`, `.hg` and `.svn` are always skipped. |
 | `--quiet` | No progress messages. |
 
-The command's messages and reports are in Turkish. Planned: HTML, PDF, CSV and XLSX
-reports.
+The command's messages and reports are in Turkish.
+
+## Reports
+
+| Format | Extra | What it is |
+|---|---|---|
+| `text` | none | The full report: findings by confidence, what was skipped, what could not be read. |
+| `json` | none | The same as data (`schemas/report.v1.json`); the input of `kunye compare`. |
+| `html` | `html` | The full report as one self-contained page. |
+| `pdf` | `pdf` | The full report as A4 pages (DejaVu Sans is bundled for ğ, ş, ı and İ). |
+| `csv` | none | The inventory: one row per finding, for Turkish Excel (`;`, UTF-8 with BOM, integers only). |
+| `xlsx` | `xlsx` | The inventory as a workbook. |
+
+The inventory has the columns of the KVKK Authority's sample personal-data inventory, in
+its order (Departman, Faaliyet, Veri Kategorisi, Kişisel Veri, … Teknik Tedbirler),
+followed by Kaynak, Dosya/Tablo, Alan, Tahmini Kayıt Sayısı, Güven and Tarama Tarihi.
+Künye fills in the category, the data type and the technical columns; the columns that
+only your organisation can answer are left empty. It lists findings of high and medium
+confidence; the full reports keep the low ones too. A CSV cell that a spreadsheet would
+read as a formula starts with `'`.
+
+### Comparing two scans
+
+```
+kunye scan klasor/ --format json --output 2026-11.json
+kunye scan klasor/ --format json --output 2026-12.json
+kunye compare 2026-11.json 2026-12.json
+```
+
+The comparison lists findings that are new, whose confidence changed, and that no longer
+appear (`--format json`: `schemas/compare.v1.json`). A finding is identified by its
+source, file or table, field and data type, so scan the same sources written the same
+way. A finding that disappears was not necessarily deleted: check what the new scan
+skipped. With `--fail-on`, the exit code is 1 when a finding at or above that confidence
+is new or rose to it.
 
 ## Supported files
 
@@ -114,6 +159,35 @@ against zip bombs (10,000 members, 500 MiB unpacked, compression ratio 100); JSO
 nested 64 levels deep; 100,000 files and 64 folder levels per source; 1,000 fields per
 file or sheet; 10,000 characters per cell. A file that hits a row, field or cell limit
 or a line it cannot parse is reported as read in part.
+
+## S3
+
+```
+pip install "kunye[s3]"
+kunye scan s3://bucket/prefix/
+```
+
+Credentials and region come from boto3's usual places (environment variables, the
+shared config and credentials files, a single sign-on profile, an instance role); they
+are never given to Künye. It calls only `ListObjectsV2` and `GetObject`. This IAM
+policy is all it needs:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET"},
+    {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::BUCKET/*"}
+  ]
+}
+```
+
+Objects are read into memory, never onto the disk, with the limits of files (see
+Supported files); a text object over 200 MiB is read in part, a JSON or Excel object over
+its limit is skipped without being downloaded. `--exclude` and `.git`, `.hg`, `.svn` work
+on key folders as on folders, and `max_files` bounds the listing. SQLite objects are not
+read (that would need the whole file on disk), and archived (Glacier) objects are listed
+as not available. Reading objects costs what S3 charges for requests and transfer.
 
 ## Databases
 
@@ -189,7 +263,7 @@ verified connection.
 |---|---|
 | 0 | Scan finished; nothing at or above `--fail-on` (or no `--fail-on`). |
 | 1 | `--fail-on` threshold reached. |
-| 2 | Usage or configuration error (bad option, a `--db-env` variable that is not set or holds no database URL, a database URL given as an argument, a missing extra for a database driver). |
+| 2 | Usage or configuration error (bad option, a `--db-env` variable that is not set or holds no database URL, a database URL given as an argument, a bad `s3://` URL, a missing extra, `pdf` or `xlsx` without `--output`, a file `compare` cannot read as a report). |
 | 3 | At least one source could not be read at all (path missing, connection failed, login refused, table list unreadable), or an unexpected error stopped Künye. Files and tables skipped inside a source do not count. |
 | 130 | Interrupted (Ctrl+C). |
 

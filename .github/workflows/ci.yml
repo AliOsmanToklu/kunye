@@ -54,7 +54,10 @@ jobs:
       - name: Smoke scan of generated samples
         run: |
           python scripts/make_samples.py --seed 1 --out samples
-          kunye scan samples --format json --output report-ci.json --quiet
+          for format in text json html pdf csv xlsx; do
+            kunye scan samples --format "$format" --output "report-ci.$format" --quiet
+          done
+          kunye compare report-ci.json report-ci.json --fail-on low --quiet
       - name: Smoke test the command
         run: kunye --version
 

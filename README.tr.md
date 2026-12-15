@@ -2,14 +2,16 @@
 
 [English](README.md)
 
-Künye, kurumunuzun dosyalarında ve veritabanlarında kişisel verileri bulur ve KVKK
+Künye, kurumunuzun dosyalarında, veritabanlarında ve S3 bucket'larında kişisel verileri bulur ve KVKK
 sorumlusunun üzerinde çalışabileceği bir envanter çıkarır: hangi alanda hangi tür kişisel
 veri var, yaklaşık kaç kayıt var ve bulgu ne kadar kesin. Kendi bilgisayarınızda ve kendi
 ağınızda çalışır. Okuduğu hiçbir veri kurumun dışına çıkmaz; raporlarda değerlerin
 kendisi asla yer almaz.
 
-> **Durum: 0.2.0.** Künye dosya ve klasörleri, SQLite dosyalarını ve PostgreSQL, MySQL
-> ve MariaDB veritabanlarını tarar. Sırada HTML, PDF, CSV ve XLSX raporlar var.
+> **Durum: 0.3.0.** Künye dosya ve klasörleri, SQLite dosyalarını, S3 bucket'larını ve
+> PostgreSQL, MySQL ve MariaDB veritabanlarını tarar. Raporu metin, JSON, HTML ya da PDF
+> olarak verir, VERBİS'e yönelik envanteri CSV ya da XLSX olarak yazar ve iki taramayı
+> karşılaştırır.
 
 ## Neleri bulur
 
@@ -42,9 +44,11 @@ Künye bu kurallara göre geliştiriliyor.
   olarak gösterilir (`$.personel.*.eposta`).
 - `--output` ile yazılan raporu yalnızca sahibi okuyabilir (Linux ve macOS'ta 0600
   izni): kişisel verinin nerede olduğunu gösterir.
+- HTML rapor, betik ve dış kaynak içermeyen tek bir dosyadır.
 - Künye o rapordan başka hiçbir şey yazmaz. Sembolik bağlantıları izlemez ve diskte
   olmayan bulut dosyalarını açmaz, çünkü açmak indirmeyi başlatır.
-- Önbellek ve geçici dosya yoktur; değerler bellekte gerektiğinden uzun tutulmaz.
+- Veri tutan önbellek ve geçici dosya yoktur; değerler bellekte gerektiğinden uzun
+  tutulmaz (XLSX yazıcısı envanter için geçici bir dosya kullanır; envanterde değer yoktur).
 - Veritabanları salt okunur transaction, sorgu ve kilit zaman aşımı ve örneklemeyle
   okunur; hiçbir tablo bütünüyle çekilmez. Künye `SELECT` ve kendi oturum ayarları
   dışında hiçbir komut göndermez.
@@ -64,11 +68,19 @@ grupları sizin doldurmanız için boş bırakılır. Çıktıları hukuki danı
 ## Kullanım
 
 ```
-pip install "kunye[xlsx]"     # xlsx ek paketi Excel dosyalarını okur
+pip install "kunye[xlsx]"     # xlsx ek paketi Excel dosyalarını okur ve yazar
 kunye scan klasor/
 kunye scan klasor/ ortak/musteriler.csv --format json --output rapor.json
 kunye scan klasor/ --fail-on high --quiet    # CI'da: yüksek güvenli bulgu varsa çıkış kodu 1
 kunye scan uygulama/veri.db                  # bir SQLite dosyası
+
+pip install "kunye[pdf]"       # ya da kunye[html]; csv ve json ek paket istemez
+kunye scan klasor/ --format pdf --output rapor.pdf
+kunye scan klasor/ --format csv --output envanter.csv
+kunye compare onceki.json simdiki.json --fail-on high   # iki --format json raporu
+
+pip install "kunye[s3]"
+kunye scan s3://bucket-adi/onek/
 
 pip install "kunye[postgres]"  # ya da kunye[mysql]; tüm ek paketler için kunye[all]
 read -rs KUNYE_CRM && export KUNYE_CRM   # postgresql://kunye_okur:…@db.example.local/crm adresini yapıştırın
@@ -77,9 +89,9 @@ kunye scan --db-env KUNYE_CRM --format json --output crm.json
 
 | Seçenek | Anlamı |
 |---|---|
-| `KAYNAK ...` | Taranacak dosya ya da klasörler (SQLite dosyaları dahil); klasörler alt klasörleriyle taranır. |
+| `KAYNAK ...` | Taranacak dosya ya da klasörler (SQLite dosyaları dahil; klasörler alt klasörleriyle taranır) ya da `s3://bucket/onek`. |
 | `--db-env DEĞİŞKEN` | Veritabanı adresini tutan ortam değişkeninin adı; birden fazla verilebilir. Veritabanları dosya ve klasörlerden sonra taranır. |
-| `--format text\|json` | Rapor biçimi: Türkçe metin (varsayılan) ya da JSON (`schemas/report.v1.json`). |
+| `--format text\|json\|html\|pdf\|csv\|xlsx` | Rapor biçimi: Türkçe metin (varsayılan), JSON (`schemas/report.v1.json`), okumak için HTML ya da PDF, envanter için CSV ya da XLSX (bkz. Raporlar). `pdf` ve `xlsx` için `--output` gerekir. |
 | `--output DOSYA` | Raporu ekrana değil DOSYA'ya yazar. |
 | `--sample-size N` | Her dosya, sayfa ya da tablo için incelenecek satır sayısı, 1–100.000 (varsayılan 1.000). |
 | `--no-samples` | Rapora maskeli örnek koymaz. |
@@ -87,7 +99,41 @@ kunye scan --db-env KUNYE_CRM --format json --output crm.json
 | `--exclude DESEN` | Bu glob desenine uyan dosya ve klasörleri atlar; birden fazla verilebilir. `.git`, `.hg` ve `.svn` her zaman atlanır. |
 | `--quiet` | İlerleme mesajlarını göstermez. |
 
-Komut mesajları ve raporlar Türkçedir. Planlananlar: HTML, PDF, CSV ve XLSX raporlar.
+Komut mesajları ve raporlar Türkçedir.
+
+## Raporlar
+
+| Biçim | Ek paket | Ne verir |
+|---|---|---|
+| `text` | gerekmez | Tam rapor: güven seviyesine göre bulgular, atlananlar, okunamayanlar. |
+| `json` | gerekmez | Aynısı veri olarak (`schemas/report.v1.json`); `kunye compare` bunu okur. |
+| `html` | `html` | Tam rapor, kendi içinde bütün tek bir sayfa. |
+| `pdf` | `pdf` | Tam rapor, A4 sayfalar (ğ, ş, ı ve İ için DejaVu Sans pakete dahildir). |
+| `csv` | gerekmez | Envanter: bulgu başına bir satır, Türkçe Excel için (`;`, BOM'lu UTF-8, yalnızca tam sayılar). |
+| `xlsx` | `xlsx` | Envanter, çalışma kitabı olarak. |
+
+Envanter, KVKK Kurumu'nun örnek kişisel veri envanterindeki sütunları aynı sırayla
+(Departman, Faaliyet, Veri Kategorisi, Kişisel Veri, … Teknik Tedbirler), ardından
+Kaynak, Dosya/Tablo, Alan, Tahmini Kayıt Sayısı, Güven ve Tarama Tarihi sütunlarını
+içerir. Künye kategoriyi, veri türünü ve teknik sütunları doldurur; yalnızca kurumunuzun
+yanıtlayabileceği sütunlar boş kalır. Yüksek ve orta güvenli bulguları listeler; düşük
+güvenliler tam raporlarda durur. Bir tablolama programının formül sanacağı CSV hücresi
+`'` ile başlar.
+
+### İki taramayı karşılaştırmak
+
+```
+kunye scan klasor/ --format json --output 2026-11.json
+kunye scan klasor/ --format json --output 2026-12.json
+kunye compare 2026-11.json 2026-12.json
+```
+
+Karşılaştırma yeni, güven seviyesi değişen ve artık görülmeyen bulguları listeler
+(`--format json`: `schemas/compare.v1.json`). Bir bulgu kaynağı, dosyası ya da tablosu,
+alanı ve veri türüyle tanınır; bu yüzden aynı kaynakları aynı biçimde yazarak tarayın.
+Görülmeyen bir bulgu silinmiş olmak zorunda değildir: yeni taramanın neleri atladığına
+bakın. `--fail-on` verilirse, o seviyede ya da üstünde yeni ya da güveni yükselen bir
+bulgu olduğunda çıkış kodu 1 olur.
 
 ## Desteklenen dosyalar
 
@@ -114,6 +160,35 @@ denetim (10.000 üye, açılmış 500 MiB, sıkıştırma oranı 100); JSON'da 6
 kaynak başına 100.000 dosya ve 64 klasör derinliği; dosya ya da sayfa başına 1.000 alan;
 hücre başına 10.000 karakter. Satır, alan ya da hücre sınırına ulaşan veya okunamayan
 bir satıra gelen dosya "kısmen taranan" olarak bildirilir.
+
+## S3
+
+```
+pip install "kunye[s3]"
+kunye scan s3://bucket/onek/
+```
+
+Kimlik bilgileri ve bölge boto3'ün alışılmış yerlerinden gelir (ortam değişkenleri, ortak
+config ve credentials dosyaları, tek oturum açma profili, sunucu rolü); Künye'ye hiç
+verilmez. Yalnızca `ListObjectsV2` ve `GetObject` çağrılır. Gereken IAM politikasının
+tamamı:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET"},
+    {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::BUCKET/*"}
+  ]
+}
+```
+
+Nesneler diske hiç yazılmadan, dosyaların sınırlarıyla (bkz. Desteklenen dosyalar) belleğe
+okunur; 200 MiB'ı aşan bir metin nesnesi kısmen okunur, sınırını aşan bir JSON ya da
+Excel nesnesi indirilmeden atlanır. `--exclude` ile `.git`, `.hg`, `.svn` anahtar
+klasörlerinde de geçerlidir; listeleme `max_files` ile sınırlıdır. SQLite nesneleri
+okunmaz (bütün dosyayı diske indirmek gerekirdi), arşivlenmiş (Glacier) nesneler erişilemez
+olarak listelenir. Nesne okumak S3'ün istek ve aktarım ücreti kadar maliyetlidir.
 
 ## Veritabanları
 
@@ -193,7 +268,7 @@ sertifikayı doğrulamadan TLS dener); doğrulanmış bağlantı için `ssl-ca` 
 |---|---|
 | 0 | Tarama bitti; `--fail-on` eşiğine ulaşan bulgu yok (ya da `--fail-on` verilmedi). |
 | 1 | `--fail-on` eşiğine ulaşıldı. |
-| 2 | Kullanım veya yapılandırma hatası (hatalı seçenek, tanımlı olmayan ya da veritabanı adresi tutmayan bir `--db-env` değişkeni, argüman olarak verilmiş veritabanı adresi, bir veritabanı sürücüsü için eksik ek paket). |
+| 2 | Kullanım veya yapılandırma hatası (hatalı seçenek, tanımlı olmayan ya da veritabanı adresi tutmayan bir `--db-env` değişkeni, argüman olarak verilmiş veritabanı adresi, hatalı bir `s3://` adresi, eksik ek paket, `--output` olmadan `pdf` ya da `xlsx`, `compare`'ın rapor olarak okuyamadığı bir dosya). |
 | 3 | En az bir kaynak hiç okunamadı (yol yok, bağlantı kurulamadı, giriş reddedildi, tablo listesi okunamadı) ya da beklenmeyen bir hata Künye'yi durdurdu. Bir kaynağın içinde atlanan dosya ve tablolar sayılmaz. |
 | 130 | Kullanıcı tarafından kesildi (Ctrl+C). |
 
