@@ -23,6 +23,7 @@ from kunye.kvkk import VerbisCategory
 from kunye.limits import Limits
 from kunye.models import FORMAT_VERSION, Confidence, ScanReport
 from kunye.report._display import display
+from kunye.sources.files._io import bom_encoding
 
 
 class Change(enum.StrEnum):
@@ -214,7 +215,7 @@ def load_report(
     if len(data) > max_bytes:
         raise ReportError(ReportProblem.TOO_LARGE)
     try:
-        document = json.loads(data.decode("utf-8-sig"))
+        document = json.loads(data.decode(bom_encoding(data) or "utf-8"))
         if document["format_version"] != FORMAT_VERSION or document["tool"]["name"] != "kunye":
             raise ReportError(ReportProblem.NOT_A_REPORT)
         report = ScanReport.from_dict(document)

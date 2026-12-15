@@ -182,6 +182,9 @@ policy is all it needs:
 }
 ```
 
+A bucket encrypted with your own KMS key (SSE-KMS) also needs `kms:Decrypt` on that key;
+without it every object is skipped as not permitted.
+
 Objects are read into memory, never onto the disk, with the limits of files (see
 Supported files); a text object over 200 MiB is read in part, a JSON or Excel object over
 its limit is skipped without being downloaded. `--exclude` and `.git`, `.hg`, `.svn` work

@@ -1,6 +1,5 @@
-"""Shared by the S3 tests: nothing on this machine can reach a real AWS account."""
+"""Moto's S3 for the tests; ``no_aws`` in conftest keeps every test off real AWS."""
 
-import os
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Final
 
@@ -13,18 +12,6 @@ if TYPE_CHECKING:
 
 REGION: Final = "eu-central-1"
 BUCKET = "kunye-test"
-
-
-@pytest.fixture
-def no_aws(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No credentials, profile or instance role: a ``credential_process`` or SSO refresh
-    in the user's AWS config would run outside pytest-socket's reach."""
-    for name in list(os.environ):
-        if name.startswith("AWS_"):
-            monkeypatch.delenv(name)
-    monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
-    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
 
 
 @pytest.fixture

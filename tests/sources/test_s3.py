@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import random
 import sys
 from collections.abc import Iterator
@@ -8,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import boto3
 import openpyxl
 import pytest
+from botocore import exceptions as boto_errors
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
 
@@ -25,13 +27,13 @@ from kunye.models import (
 from kunye.scan import ScanOptions, scan
 from kunye.sources import SourceError
 from kunye.sources.s3 import S3Source, S3Url, S3UrlError, parse_s3_url
-from tests.s3_fixtures import BUCKET, no_aws, put, s3
+from tests.s3_fixtures import BUCKET, put, s3
 from tests.test_samples import make_samples
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
-__all__ = ["no_aws", "s3"]  # the fixtures pytest finds here
+__all__ = ["s3"]  # the fixture pytest finds here
 
 
 def _scan(url: str = f"s3://{BUCKET}", **options: Any) -> SourceResult:
@@ -185,7 +187,7 @@ def test_a_missing_bucket_is_not_found(s3: "S3Client") -> None:
     assert (source.status, source.error) == (SourceStatus.FAILED, ErrorCode.NOT_FOUND)
 
 
-def test_no_credentials_is_auth_failed(no_aws: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_credentials_is_auth_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
     source = _scan()
     assert source.error is ErrorCode.AUTH_FAILED
@@ -202,7 +204,7 @@ def test_no_credentials_is_auth_failed(no_aws: None, monkeypatch: pytest.MonkeyP
         ("InternalError", ErrorCode.READ_ERROR),
     ],
 )
-def test_listing_errors_map_to_codes(no_aws: None, code: str, expected: ErrorCode) -> None:
+def test_listing_errors_map_to_codes(code: str, expected: ErrorCode) -> None:
     client = boto3.session.Session().client(
         "s3",
         region_name="eu-central-1",
@@ -231,6 +233,50 @@ def test_an_unreachable_endpoint_is_connection_failed() -> None:
     with pytest.raises(SourceError) as error:
         list(source.items())
     assert error.value.code is ErrorCode.CONNECTION_FAILED
+
+
+class _Raising(_Unreachable):
+    def __init__(self, name: str) -> None:
+        # Built without __init__: each class wants different message arguments.
+        kind = getattr(boto_errors, name)
+        self._error = kind.__new__(kind)
+
+    def paginate(self, **kwargs: object) -> Iterator[object]:
+        raise self._error
+        yield  # pragma: no cover
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("LoginRefreshRequired", ErrorCode.AUTH_FAILED),  # an expired "aws login"
+        ("LoginTokenLoadError", ErrorCode.AUTH_FAILED),
+        ("NoAuthTokenError", ErrorCode.AUTH_FAILED),
+        ("UnknownCredentialError", ErrorCode.AUTH_FAILED),
+        ("RefreshWithMFAUnsupportedError", ErrorCode.AUTH_FAILED),
+        ("ConfigParseError", ErrorCode.AUTH_FAILED),
+        ("ConfigNotFound", ErrorCode.AUTH_FAILED),
+        ("InvalidConfigError", ErrorCode.AUTH_FAILED),
+        ("ConnectTimeoutError", ErrorCode.CONNECTION_FAILED),
+        ("ReadTimeoutError", ErrorCode.CONNECTION_FAILED),
+        ("ProxyConnectionError", ErrorCode.CONNECTION_FAILED),
+        ("SSLError", ErrorCode.CONNECTION_FAILED),
+        ("ConnectionClosedError", ErrorCode.CONNECTION_FAILED),
+        ("ParamValidationError", ErrorCode.READ_ERROR),
+        ("ChecksumError", ErrorCode.READ_ERROR),
+    ],
+)
+def test_a_client_side_error_maps_to_a_code(name: str, expected: ErrorCode) -> None:
+    source = S3Source(S3Url(BUCKET, ""), Limits(), (), client=_Raising(name))
+    with pytest.raises(SourceError) as error:
+        list(source.items())
+    assert error.value.code is expected
+
+
+def test_no_test_needs_to_ask_to_be_cut_off_from_aws() -> None:
+    assert os.environ.get("AWS_EC2_METADATA_DISABLED") == "true"
+    assert os.environ.get("AWS_CONFIG_FILE") == os.devnull
+    assert os.environ.get("AWS_SHARED_CREDENTIALS_FILE") == os.devnull
 
 
 class _OneLocked:

@@ -169,25 +169,26 @@ class S3Source:
     def _objects(self) -> Iterator[tuple[S3Client, str, int]]:
         """The client, key and size of every object under the prefix."""
         try:
-            from botocore.exceptions import (
-                BotoCoreError,
-                ClientError,
-                CredentialRetrievalError,
-                NoCredentialsError,
-                PartialCredentialsError,
-                ProfileNotFound,
-                SSOError,
-                TokenRetrievalError,
-            )
+            from botocore import exceptions as boto
         except ImportError:
             raise SourceError(ErrorCode.MISSING_EXTRA) from None
+        unreachable = (boto.ConnectionError, boto.HTTPClientError)
+        # Signing in: credentials, tokens, profiles and the config file they come from.
         credentials = (
-            CredentialRetrievalError,
-            NoCredentialsError,
-            PartialCredentialsError,
-            ProfileNotFound,
-            SSOError,
-            TokenRetrievalError,
+            boto.ConfigNotFound,
+            boto.ConfigParseError,
+            boto.CredentialRetrievalError,
+            boto.InvalidConfigError,
+            boto.NoAuthTokenError,
+            boto.NoCredentialsError,
+            boto.PartialCredentialsError,
+            boto.ProfileNotFound,
+            boto.RefreshWithMFAUnsupportedError,
+            boto.SSOError,
+            boto.TokenRetrievalError,
+            boto.UnknownCredentialError,
+            # "aws login" sessions; botocore before 1.41 or so does not have them.
+            getattr(boto, "LoginError", boto.NoCredentialsError),
         )
         try:
             client = self._client()
@@ -201,13 +202,15 @@ class S3Source:
                     yield client, entry["Key"], entry["Size"]
         except ImportError:
             raise SourceError(ErrorCode.MISSING_EXTRA) from None
-        except ClientError as error:
+        except boto.ClientError as error:
             code = _LIST_ERRORS.get(_error_code(error), ErrorCode.READ_ERROR)
             raise SourceError(code) from None
         except credentials:
             raise SourceError(ErrorCode.AUTH_FAILED) from None
-        except BotoCoreError:
+        except unreachable:
             raise SourceError(ErrorCode.CONNECTION_FAILED) from None
+        except boto.BotoCoreError:
+            raise SourceError(ErrorCode.READ_ERROR) from None
 
     def _passed_over(self, key: str) -> bool:
         """Whether a folder on the key's path, or its name, is excluded, as the file

@@ -148,6 +148,13 @@ def test_load_report_reads_what_scan_writes(tmp_path: Path) -> None:
     assert load_report(_saved(tmp_path / "b.json", "﻿" + text)) == build_report()
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+def test_load_report_reads_what_powershell_redirects(tmp_path: Path, encoding: str) -> None:
+    path = tmp_path / "r.json"
+    path.write_bytes(render_json(build_report()).encode(encoding))  # both start with a BOM
+    assert load_report(path) == build_report()
+
+
 def test_a_0_1_0_report_loads(tmp_path: Path) -> None:
     document = json.loads(render_json(build_report()))
     document["tool"]["version"] = "0.1.0"

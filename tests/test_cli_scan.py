@@ -14,12 +14,12 @@ import pytest
 from kunye import synthetic
 from kunye.cli import ExitCode, main, shown_argument
 from kunye.i18n import t
-from tests.s3_fixtures import BUCKET, no_aws, put, s3
+from tests.s3_fixtures import BUCKET, put, s3
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
-__all__ = ["no_aws", "s3"]  # the fixtures pytest finds here
+__all__ = ["s3"]  # the fixture pytest finds here
 
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "report.v1.json"
 

@@ -183,6 +183,9 @@ tamamı:
 }
 ```
 
+Kendi KMS anahtarınızla şifrelenen (SSE-KMS) bir bucket için o anahtarda `kms:Decrypt`
+izni de gerekir; bu izin olmadan her nesne yetki yok diye atlanır.
+
 Nesneler diske hiç yazılmadan, dosyaların sınırlarıyla (bkz. Desteklenen dosyalar) belleğe
 okunur; 200 MiB'ı aşan bir metin nesnesi kısmen okunur, sınırını aşan bir JSON ya da
 Excel nesnesi indirilmeden atlanır. `--exclude` ile `.git`, `.hg`, `.svn` anahtar
