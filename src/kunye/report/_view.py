@@ -95,7 +95,7 @@ def field_label(container: ContainerResult, result: FieldResult) -> str:
 
 
 def _detection(container: ContainerResult, result: FieldResult, found: Detection) -> Entry:
-    label = t(f"data_type.{found.data_type.value}")
+    label = found.label
     location = t(
         "report.location",
         container=display(container.name),

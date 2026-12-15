@@ -38,6 +38,8 @@ class DetectionKey:
     container: str
     field: str
     data_type: DataType
+    # Only for name-only special findings: one field can point at several categories.
+    category: VerbisCategory | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +125,7 @@ def _sides(report: ScanReport) -> dict[DetectionKey, Side]:
                         display(container.name),
                         display(result.name),
                         found.data_type,
+                        found.category if found.data_type is DataType.SPECIAL else None,
                     )
                     kept = sides.get(key)
                     if kept is None or found.confidence.rank > kept.confidence.rank:

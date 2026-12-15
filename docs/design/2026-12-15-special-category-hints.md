@@ -1,6 +1,7 @@
 # Special-category field-name hints (phase 4, item 1)
 
-Status: draft for review, 2026-12-15. Short design required by §13 of
+Status: implemented 2026-12-15 on the owner's repeated "continue", with the
+recommended defaults of §6 (not explicitly approved); see the deviations at the end. Short design required by §13 of
 `2026-12-13-kunye-design.md`; it extends §7.2, §9 and §11. The kale adapter lives in the
 kale repository, DOCX/PDF inputs and the API get their own short designs later.
 
@@ -86,3 +87,15 @@ LOW the mapping yields LOW, which kale's adapter owner should know).
 - Decision 5 changes `compare`'s key for special findings only. Recommended.
 - Whether a field named only `rapor` (report) or `not` (note) deserves a hint: proposed
   no.
+
+## 7. As built
+
+- `kunye.detectors.special.special_categories(name)`; `DataType.SPECIAL`;
+  `ReasonCode.SPECIAL_NAME_ONLY`; `Detection.label` (the category for a special finding).
+- Added to the hint table: `hastalig` (the softened stem of hastalığı); "hasta", "dernek",
+  "vakif", "etnik", "iris", "inanc" and "dini" must stand alone as tokens (a hospital's
+  `hastane_adi` is not a patient's health).
+- The benchmark corpus is unchanged: the name tests of `tests/detectors/test_special.py`
+  (25 positives, 13 look-alikes) stand in for §4's name-only corpus, and the detector
+  loops of the corpus and benchmark use the six detectors only. The 2 % look-alike bound
+  is therefore unmeasured on a larger set.

@@ -150,7 +150,7 @@
         }
       }
     },
-    "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card"]},
+    "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card", "special"]},
     "category": {
       "enum": [
         "kimlik", "iletisim", "lokasyon", "ozluk", "hukuki_islem", "musteri_islem",
@@ -187,7 +187,7 @@
       "enum": [
         "name_hint", "checksum_valid", "structure_valid", "filled_share", "formatted_phones",
         "hint_unvalidated", "mixed_column", "contrary_name", "low_diversity", "placeholders",
-        "text_confirmed", "text_probable", "text_valid_share"
+        "text_confirmed", "text_probable", "text_valid_share", "special_name_only"
       ]
     }
   }

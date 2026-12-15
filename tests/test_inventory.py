@@ -1,9 +1,18 @@
 import dataclasses
 from datetime import UTC, date, datetime
 
-from kunye.models import Confidence, ScanReport
+from kunye.detectors import DataType
+from kunye.kvkk import VerbisCategory
+from kunye.models import (
+    Confidence,
+    FieldMode,
+    FieldResult,
+    Reason,
+    ReasonCode,
+    ScanReport,
+)
 from kunye.report.inventory import COLUMNS, inventory_table
-from tests.reports import build_report
+from tests.reports import build_report, detection
 
 _HEADER = [
     "Departman",
@@ -82,3 +91,42 @@ def test_inventory_names_are_display_safe() -> None:
     files = dataclasses.replace(report.sources[0], location="a‮b")
     _, rows = inventory_table(dataclasses.replace(report, sources=(files,)))
     assert rows[0][_HEADER.index("Kaynak")] == "a�b"
+
+
+def _with_special(*categories: VerbisCategory) -> ScanReport:
+    found = tuple(
+        detection(
+            DataType.SPECIAL,
+            category,
+            Confidence.LOW,
+            (),
+            reasons=(Reason(ReasonCode.SPECIAL_NAME_ONLY, {}),),
+            stats={"non_empty": 40},
+        )
+        for category in categories
+    )
+    report = noon_report()
+    files = report.sources[0]
+    table = dataclasses.replace(
+        files.containers[0], fields=(FieldResult("kan_grubu", FieldMode.STRUCTURED, 40, found),)
+    )
+    return dataclasses.replace(
+        report, sources=(dataclasses.replace(files, containers=(table,)), *report.sources[1:])
+    )
+
+
+def test_a_name_only_special_finding_is_listed_whatever_its_confidence() -> None:
+    _, rows = inventory_table(_with_special(VerbisCategory.SAGLIK_BILGILERI))
+    [row] = rows
+    cells = dict(zip(COLUMNS, row, strict=True))
+    assert cells["kisisel_veri"] == "Sağlık Bilgileri"
+    assert cells["veri_kategorisi"] == "Sağlık Bilgileri"
+    assert cells["ozel_nitelikli"] == "Evet"
+    assert cells["alan"] == "kan_grubu"
+    assert cells["guven"] == "düşük (yalnızca alan adı)"
+    assert cells["tahmini_kayit"] == 41230
+
+
+def test_ordinary_low_findings_stay_out_of_the_inventory() -> None:
+    low = dataclasses.replace(noon_report(), sources=())
+    assert inventory_table(low)[1] == []

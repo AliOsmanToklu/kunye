@@ -812,7 +812,7 @@ technical columns:
 | Departman, Faaliyet | user (empty) |
 | Veri Kategorisi | Künye |
 | Kişisel Veri | Künye (label from §11.1) |
-| Özel Nitelikli Kişisel Veri | Künye ("Hayır" until phase 4) |
+| Özel Nitelikli Kişisel Veri | Künye ("Evet" for special-category findings, which are name-only and listed at any confidence; otherwise "Hayır") |
 | İşleme Amacı, Veri Konusu Kişi Grubu, Hukuki Sebebi, Saklama Süresi, Alıcı / Alıcı Grupları, Yabancı Ülkelere Aktarılan Veriler, İdari Tedbirler, Teknik Tedbirler | user (empty) |
 | Kaynak, Dosya/Tablo, Alan, Tahmini Kayıt Sayısı, Güven, Tarama Tarihi | Künye |
 

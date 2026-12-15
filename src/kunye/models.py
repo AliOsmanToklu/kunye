@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 
 from kunye import __version__
 from kunye.detectors import DataType
+from kunye.i18n import t
 from kunye.kvkk import VerbisCategory
 from kunye.limits import Limits
 
@@ -89,6 +90,7 @@ class ReasonCode(enum.StrEnum):
     TEXT_CONFIRMED = "text_confirmed"
     TEXT_PROBABLE = "text_probable"
     TEXT_VALID_SHARE = "text_valid_share"
+    SPECIAL_NAME_ONLY = "special_name_only"
 
 
 # The parameters each reason carries; the catalog text may also use {label}, the data
@@ -107,6 +109,7 @@ REASON_PARAMS: Mapping[ReasonCode, frozenset[str]] = {
     ReasonCode.TEXT_CONFIRMED: frozenset({"count"}),
     ReasonCode.TEXT_PROBABLE: frozenset({"count"}),
     ReasonCode.TEXT_VALID_SHARE: frozenset({"percent"}),
+    ReasonCode.SPECIAL_NAME_ONLY: frozenset(),
 }
 
 
@@ -187,6 +190,14 @@ class Detection:
     stats: Mapping[str, int | float]
     estimated_records: int
     samples: tuple[str, ...]  # masked; empty with --no-samples
+
+    @property
+    def label(self) -> str:
+        """What the finding is called: the data type, or for a name-only special-category
+        finding its category."""
+        if self.data_type is DataType.SPECIAL:
+            return t(f"category.{self.category.value}")
+        return t(f"data_type.{self.data_type.value}")
 
 
 @dataclass(frozen=True, slots=True)

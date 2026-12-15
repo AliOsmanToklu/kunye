@@ -35,7 +35,12 @@ def _location(difference: Difference) -> str:
 
 
 def _detail(difference: Difference) -> str:
-    label = t(f"data_type.{difference.key.data_type.value}")
+    key = difference.key
+    side = difference.new or difference.old
+    if key.category is not None and side is not None:
+        label = t(f"category.{side.category.value}")
+    else:
+        label = t(f"data_type.{key.data_type.value}")
     old, new = difference.old, difference.new
     if old is not None and new is not None:
         return t(

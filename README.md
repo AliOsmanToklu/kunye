@@ -28,6 +28,18 @@ the share of values that pass validation and how varied they are, so an order-nu
 column full of 11-digit numbers does not turn into an identity-number column. Each
 finding carries a confidence level (high, medium, low) and the reason for it.
 
+### Special categories (KVKK article 6)
+
+Künye also reads field *names*: a column called `kan_grubu`, `hastalik`, `sendika_uyeligi`
+or `$.calisan.engellilik_durumu` is reported as pointing at a special category (health,
+religion, union membership, criminal record, biometric and genetic data, and the rest).
+Values are not examined, so such a finding is always low confidence, never carries a
+sample (not even a masked one) and never trips `--fail-on high` or `medium`; it reads
+"düşük (yalnızca alan adı)" in the inventory, which lists these findings whatever their
+confidence, with "Özel Nitelikli Kişisel Veri" = "Evet". Free text is not searched for
+such words. Gender, nationality and marital status are not special categories and are not
+reported.
+
 ## Privacy principles
 
 These are the rules Künye is built to.

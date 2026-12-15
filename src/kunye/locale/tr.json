@@ -74,6 +74,7 @@
   "data_type.email": "E-Posta Adresi",
   "data_type.plate": "Araç Plakası",
   "data_type.card": "Kredi Kartı Numarası",
+  "data_type.special": "Özel nitelikli kişisel veri",
 
   "field.column": "Sütun {n}",
   "field.text": "(metin)",
@@ -94,6 +95,7 @@
   "reason.placeholders": "Açıkça örnek olan {count} değer (tekrarlanan rakamlar, örnek alan adları) sayılmadı.",
   "reason.text_confirmed": "Serbest metinde {count} değer, yanında konuyu belirten bir sözcükle bulundu.",
   "reason.text_probable": "Serbest metinde {count} değer geçerli, ama yanında bunu doğrulayan bir sözcük yok.",
+  "reason.special_name_only": "Yalnızca alan adı {label} içerdiğine işaret ediyor; değerler incelenmedi, içerik doğrulanmadı. Elle kontrol edin.",
   "reason.text_valid_share": "Bu türdeki adaylar içinde geçerli olanların payı: {percent}.",
 
   "skip.unsupported_type": "desteklenmeyen dosya türü ({ext})",
@@ -181,6 +183,7 @@
   "inventory.column.tahmini_kayit": "Tahmini Kayıt Sayısı",
   "inventory.column.guven": "Güven",
   "inventory.column.tarama_tarihi": "Tarama Tarihi",
+  "inventory.name_only": "düşük (yalnızca alan adı)",
   "inventory.yes": "Evet",
   "inventory.no": "Hayır",
   "inventory.sheet": "Envanter",

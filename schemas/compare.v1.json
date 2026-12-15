@@ -62,7 +62,7 @@
         "source": {"type": "string"},
         "container": {"type": "string"},
         "field": {"type": "string"},
-        "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card"]},
+        "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card", "special"]},
         "old": {"$ref": "#/$defs/side"},
         "new": {"$ref": "#/$defs/side"}
       }

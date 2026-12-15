@@ -29,6 +29,17 @@ ne kadarının doğrulamadan geçtiğine ve ne kadar çeşitli olduklarına. Bö
 sayılarla dolu bir sipariş numarası sütunu kimlik numarası sütunu sanılmaz. Her bulgu bir
 güven seviyesi (yüksek, orta, düşük) ve bu seviyenin gerekçesiyle gelir.
 
+### Özel nitelikli veriler (KVKK madde 6)
+
+Künye alan *adlarını* da okur: `kan_grubu`, `hastalik`, `sendika_uyeligi` ya da
+`$.calisan.engellilik_durumu` gibi bir alan, bir özel nitelikli kategoriyi (sağlık, din,
+sendika üyeliği, sabıka, biyometrik ve genetik veri vb.) gösteren alan olarak raporlanır.
+Değerler incelenmediğinden bu bulgu her zaman düşük güvenlidir, hiçbir örnek taşımaz
+(maskeli bile değil) ve `--fail-on high` ya da `medium` eşiğini tetiklemez; envanterde
+"düşük (yalnızca alan adı)" yazar ve güven seviyesine bakılmadan "Özel Nitelikli Kişisel
+Veri" = "Evet" ile listelenir. Serbest metinde bu sözcükler aranmaz. Cinsiyet, uyruk ve
+medeni hal özel nitelikli değildir, raporlanmaz.
+
 ## Gizlilik ilkeleri
 
 Künye bu kurallara göre geliştiriliyor.

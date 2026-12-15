@@ -7,6 +7,7 @@ import pytest
 
 from kunye.compare import Change, ReportError, ReportProblem, compare, load_report
 from kunye.detectors import DataType
+from kunye.kvkk import VerbisCategory
 from kunye.models import Confidence, ContainerResult, FieldMode, FieldResult, ScanReport
 from kunye.report import render_json
 from kunye.report.compare import render_comparison_json, render_comparison_text
@@ -215,3 +216,23 @@ def test_comparison_names_are_display_safe() -> None:
         assert "a�b�" in text
         assert "‮" not in text
         text.encode("utf-8")
+
+
+def _special(*categories: VerbisCategory) -> FieldResult:
+    found = tuple(
+        detection(DataType.SPECIAL, category, Confidence.LOW, ()) for category in categories
+    )
+    return FieldResult("saglik_ve_din", FieldMode.STRUCTURED, 10, found)
+
+
+def test_special_findings_on_one_field_are_told_apart_by_category() -> None:
+    old = scanned(_special(VerbisCategory.SAGLIK_BILGILERI))
+    new = scanned(_special(VerbisCategory.SAGLIK_BILGILERI, VerbisCategory.SENDIKA_UYELIGI))
+    result = compare(old, new)
+    [added] = result.differences
+    assert added.change is Change.NEW
+    assert added.new is not None
+    assert added.new.category is VerbisCategory.SENDIKA_UYELIGI
+    assert result.unchanged == 1
+    assert "Sendika Üyeliği" in render_comparison_text(result)
+    assert "Özel nitelikli kişisel veri" not in render_comparison_text(result)
