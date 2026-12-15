@@ -110,3 +110,24 @@ def test_no_value_reaches_the_stderr_of_a_real_process(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert not any(value in result.stdout + result.stderr for value in values)
+
+
+@pytest.mark.parametrize("form", ["text", "json"])
+def test_no_generated_value_reaches_a_comparison(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], form: str
+) -> None:
+    data, empty = tmp_path / "data", tmp_path / "bos"
+    samples = make_samples.build_samples(data, seed=99)
+    empty.mkdir()
+    old, new = tmp_path / "eski.json", tmp_path / "yeni.json"
+    main(["scan", str(empty), "--format", "json", "--output", str(old), "--quiet"])
+    main(["scan", str(data), "--format", "json", "--output", str(new), "--quiet"])
+    capsys.readouterr()
+    main(["compare", str(old), str(new), "--format", form])  # every finding is new
+    main(["compare", str(new), str(old), "--format", form])  # and then gone
+    captured = capsys.readouterr()
+    haystack = captured.out + captured.err
+    digits = {re.sub("[^0-9]", "", value) for value in samples.values}
+    forms = set(samples.values) | {value for value in digits if len(value) >= 6}
+    assert "crm.db" in haystack
+    assert not any(value in haystack for value in forms)
