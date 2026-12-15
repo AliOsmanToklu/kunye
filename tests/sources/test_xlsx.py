@@ -14,6 +14,7 @@ from openpyxl.chart import BarChart, Reference
 from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import ContainerKind, SkipCode, Skipped, Truncation
+from kunye.sources.files._io import LocalBlob
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.files.xlsx import XlsxSheet, xlsx_sheets
 from tests.sources.records import column, drain
@@ -48,7 +49,7 @@ def _book(path: Path, sheets: Mapping[str, Sequence[Sequence[object]]]) -> Path:
 
 
 def _found(path: Path) -> FoundFile:
-    return FoundFile(path, path.name, ContainerKind.XLSX_SHEET, path.stat().st_size)
+    return FoundFile(LocalBlob(path), path.name, ContainerKind.XLSX_SHEET, path.stat().st_size)
 
 
 def _sheets(path: Path, limits: Limits | None = None) -> list[XlsxSheet | Skipped]:
@@ -222,7 +223,7 @@ def test_chart_sheets_are_not_containers(tmp_path: Path) -> None:
     workbook.create_chartsheet("Grafik").add_chart(chart)
     path = tmp_path / "kitap.xlsx"
     workbook.save(path)
-    found = FoundFile(path, "kitap.xlsx", ContainerKind.XLSX_SHEET, path.stat().st_size)
+    found = FoundFile(LocalBlob(path), "kitap.xlsx", ContainerKind.XLSX_SHEET, path.stat().st_size)
     sheets = list(xlsx_sheets(found, Limits()))
     assert all(isinstance(item, XlsxSheet) for item in sheets)
     assert [item.name for item in sheets if isinstance(item, XlsxSheet)] == ["kitap.xlsx › Veri"]

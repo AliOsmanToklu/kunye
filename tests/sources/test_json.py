@@ -9,18 +9,19 @@ from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import ContainerKind, SkipCode, Truncation
 from kunye.sources import FieldRef, SkipError
+from kunye.sources.files._io import LocalBlob
 from kunye.sources.files.json_ import JsonContainer, JsonlContainer, flatten
 from kunye.sources.files.walk import FoundFile
 from tests.sources.records import column, drain
 
 
 def _json(path: Path, limits: Limits | None = None) -> JsonContainer:
-    found = FoundFile(path, path.name, ContainerKind.JSON, path.stat().st_size)
+    found = FoundFile(LocalBlob(path), path.name, ContainerKind.JSON, path.stat().st_size)
     return JsonContainer(found, limits or Limits())
 
 
 def _jsonl(path: Path, limits: Limits | None = None) -> JsonlContainer:
-    found = FoundFile(path, path.name, ContainerKind.JSONL, path.stat().st_size)
+    found = FoundFile(LocalBlob(path), path.name, ContainerKind.JSONL, path.stat().st_size)
     return JsonlContainer(found, limits or Limits())
 
 
@@ -248,7 +249,7 @@ def test_json_larger_than_limit_is_skipped(tmp_path: Path) -> None:
 def test_json_that_grew_after_the_walk_is_skipped(tmp_path: Path) -> None:
     path = _dump(tmp_path / "grew.json", [{"a": "x" * 10} for _ in range(50)])
     container = JsonContainer(
-        FoundFile(path, path.name, ContainerKind.JSON, 10), Limits(max_file_bytes=100)
+        FoundFile(LocalBlob(path), path.name, ContainerKind.JSON, 10), Limits(max_file_bytes=100)
     )
     with pytest.raises(SkipError) as caught:
         drain(container)

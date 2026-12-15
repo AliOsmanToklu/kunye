@@ -233,7 +233,11 @@ def sqlite_tables(
     were skipped. The connection stays open while the containers are read and closes
     when the iterator is exhausted or closed."""
     try:
-        connection = connect(found.path, limits, clock)
+        path = found.blob.local_path
+        if path is None:  # SQLite needs a file, not a stream
+            yield Skipped(found.name, SkipCode.UNSUPPORTED_TYPE, {"ext": found.blob.suffix})
+            return
+        connection = connect(path, limits, clock)
     except sqlite3.Error as error:
         yield _skip(found.name, error)
         return

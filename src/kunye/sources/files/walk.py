@@ -15,6 +15,7 @@ from pathlib import Path, PurePath
 
 from kunye.limits import Limits
 from kunye.models import ContainerKind, ErrorCode, SkipCode, Skipped
+from kunye.sources.files._io import Blob, LocalBlob
 from kunye.sources.sqlite import SQLITE_EXTENSIONS, is_sqlite
 
 _KINDS = {
@@ -40,7 +41,7 @@ _OFFLINE_ATTRIBUTES = 0x1000 | 0x40000 | 0x400000
 
 @dataclass(frozen=True, slots=True)
 class FoundFile:
-    path: Path
+    blob: Blob
     name: str  # relative to the root with "/" separators; the base name for a file root
     kind: ContainerKind
     size: int
@@ -106,15 +107,42 @@ def check_root(root: Path) -> ErrorCode | None:
     return None
 
 
+def excluded(name: str, relative: str, globs: Sequence[str]) -> bool:
+    """Whether an ``--exclude`` pattern matches an entry's name or its relative path."""
+    return any(fnmatch(name, glob) or fnmatch(relative, glob) for glob in globs)
+
+
+def is_vcs_folder(name: str) -> bool:
+    return name in _VCS_DIRS
+
+
+class Unsupported:
+    """Files of types that are not read: the first of each extension are listed, the
+    rest counted."""
+
+    def __init__(self) -> None:
+        self._counts: dict[str, int] = {}
+
+    def add(self, name: str) -> Skipped | None:
+        ext = PurePath(name).suffix.lower()
+        count = self._counts[ext] = self._counts.get(ext, 0) + 1
+        if count > _LISTED_PER_EXTENSION:
+            return None
+        return Skipped(name, SkipCode.UNSUPPORTED_TYPE, {"ext": ext})
+
+    def summaries(self) -> Iterator[Skipped]:
+        for ext, count in sorted(self._counts.items()):
+            if count > _LISTED_PER_EXTENSION:
+                more = count - _LISTED_PER_EXTENSION
+                yield Skipped(f"*{ext}", SkipCode.UNSUPPORTED_MORE, {"ext": ext, "count": more})
+
+
 class _Walk:
     def __init__(self, limits: Limits, exclude: Sequence[str]) -> None:
         self.limits = limits
         self.exclude = tuple(exclude)
         self.files_seen = 0
-        self.unsupported: dict[str, int] = {}
-
-    def excluded(self, name: str, relative: str) -> bool:
-        return any(fnmatch(name, glob) or fnmatch(relative, glob) for glob in self.exclude)
+        self.unsupported = Unsupported()
 
     def file(self, path: Path, name: str, info: os.stat_result) -> Iterator[FoundFile | Skipped]:
         if not stat.S_ISREG(info.st_mode):
@@ -132,12 +160,10 @@ class _Walk:
                 yield _error_skip(name, error)
                 return
         if kind is None:
-            ext = PurePath(name).suffix.lower()
-            count = self.unsupported[ext] = self.unsupported.get(ext, 0) + 1
-            if count <= _LISTED_PER_EXTENSION:
-                yield Skipped(name, SkipCode.UNSUPPORTED_TYPE, {"ext": ext})
+            if (skipped := self.unsupported.add(name)) is not None:
+                yield skipped
             return
-        yield FoundFile(path, name, kind, info.st_size)
+        yield FoundFile(LocalBlob(path), name, kind, info.st_size)
 
     def listing(self, path: Path, relative: str) -> tuple[list[os.DirEntry[str]], Skipped | None]:
         try:
@@ -158,7 +184,7 @@ class _Walk:
                 stack.pop()
                 continue
             relative = f"{parent}/{entry.name}" if parent else entry.name
-            if entry.name in _VCS_DIRS or self.excluded(entry.name, relative):
+            if is_vcs_folder(entry.name) or excluded(entry.name, relative, self.exclude):
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
@@ -183,12 +209,6 @@ class _Walk:
                     self.files_seen += 1
                 yield from self.file(Path(entry.path), relative, info)
 
-    def summaries(self) -> Iterator[Skipped]:
-        for ext, count in sorted(self.unsupported.items()):
-            if count > _LISTED_PER_EXTENSION:
-                more = count - _LISTED_PER_EXTENSION
-                yield Skipped(f"*{ext}", SkipCode.UNSUPPORTED_MORE, {"ext": ext, "count": more})
-
 
 def walk(root: Path, *, limits: Limits, exclude: Sequence[str]) -> Iterator[FoundFile | Skipped]:
     """Supported files under ``root`` in a stable order, and what was skipped. Call
@@ -203,4 +223,4 @@ def walk(root: Path, *, limits: Limits, exclude: Sequence[str]) -> Iterator[Foun
         yield from state.tree(root)
     else:
         yield from state.file(root, root.name, info)
-    yield from state.summaries()
+    yield from state.unsupported.summaries()

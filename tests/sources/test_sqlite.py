@@ -24,6 +24,7 @@ from kunye.models import (
 )
 from kunye.scan import ScanOptions, _Scan, scan
 from kunye.sources import Container, ReadStats, Record, SkipError
+from kunye.sources.files._io import LocalBlob
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sqlite import (
     SQLITE_EXTENSIONS,
@@ -65,7 +66,7 @@ def _crm(path: Path, count: int = 200) -> Path:
 
 
 def _found(path: Path) -> FoundFile:
-    return FoundFile(path, path.name, ContainerKind.TABLE, path.stat().st_size)
+    return FoundFile(LocalBlob(path), path.name, ContainerKind.TABLE, path.stat().st_size)
 
 
 def _items(path: Path, limits: Limits | None = None) -> list[Container | Skipped]:
@@ -374,7 +375,7 @@ def test_virtual_tables_are_not_scanned(tmp_path: Path) -> None:
 
 
 def test_a_file_that_cannot_be_opened_is_a_read_error(tmp_path: Path) -> None:
-    missing = FoundFile(tmp_path / "yok.db", "yok.db", ContainerKind.TABLE, 0)
+    missing = FoundFile(LocalBlob(tmp_path / "yok.db"), "yok.db", ContainerKind.TABLE, 0)
     [item] = list(sqlite_tables(missing, Limits()))
     assert isinstance(item, Skipped) and item.code is SkipCode.READ_ERROR
 

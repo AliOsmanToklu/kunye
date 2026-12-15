@@ -175,7 +175,8 @@ def test_file_vanishing_after_walk_is_skipped(
     def walk_then_delete(root: Path, **options: Any) -> Iterator[FoundFile | Skipped]:
         for item in original(root, **options):
             if isinstance(item, FoundFile) and item.name == "silinecek.csv":
-                item.path.unlink()
+                assert item.blob.local_path is not None
+                item.blob.local_path.unlink()
             yield item
 
     monkeypatch.setattr(walk_module, "walk", walk_then_delete)

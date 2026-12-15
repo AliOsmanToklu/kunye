@@ -7,9 +7,9 @@ can receive.
 
 from __future__ import annotations
 
+import io
 import os
 import zipfile
-from typing import BinaryIO
 
 from kunye.limits import Limits
 from kunye.models import SkipCode
@@ -40,10 +40,12 @@ def _members(archive: zipfile.ZipFile, limits: Limits) -> Problem | None:
     return None
 
 
-def check_zip(file: BinaryIO, limits: Limits) -> Problem | None:
+def check_zip(file: io.BufferedIOBase, limits: Limits) -> Problem | None:
     """Why the open zip ``file`` must not be parsed, or None. The file is left at its
     start, so the parser reads the very bytes that were checked."""
-    if os.fstat(file.fileno()).st_size > limits.max_zip_bytes:
+    size = file.seek(0, os.SEEK_END)  # a memory buffer has no file descriptor
+    file.seek(0)
+    if size > limits.max_zip_bytes:
         return SkipCode.TOO_LARGE, {"limit": "max_zip_bytes"}
     try:
         with zipfile.ZipFile(file) as archive:
