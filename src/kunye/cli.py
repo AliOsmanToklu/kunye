@@ -27,6 +27,10 @@ from kunye import __version__
 from kunye.i18n import number, t
 from kunye.models import Confidence, ScanReport, SourceKind, SourceStatus
 from kunye.report import display, render_json, render_text
+from kunye.report.csv_ import render_csv
+from kunye.report.html import render_html
+from kunye.report.pdf import render_pdf
+from kunye.report.xlsx import render_xlsx
 from kunye.scan import MAX_SAMPLE_SIZE, ScanOptions, scan
 from kunye.sources.dsn import DB_SCHEMES, DsnError, parse_dsn
 
@@ -36,6 +40,10 @@ _ENV_NAME = re.compile("[A-Za-z_][A-Za-z0-9_]*")
 _KEYWORD_PASSWORD = re.compile(r"(?:^|[\s;])(?:password|pwd)\s*=", re.IGNORECASE)
 # The driver module each database needs, and the extra that installs it.
 _DRIVERS = {SourceKind.POSTGRES: ("psycopg", "postgres"), SourceKind.MYSQL: ("pymysql", "mysql")}
+_FORMATS = ("text", "json", "html", "pdf", "csv", "xlsx")
+_BINARY_FORMATS = frozenset({"pdf", "xlsx"})
+# The module a report format needs, and the extra that installs it.
+_REPORT_EXTRAS = {"html": ("jinja2", "html"), "pdf": ("fpdf", "pdf"), "xlsx": ("openpyxl", "xlsx")}
 
 
 class ExitCode(enum.IntEnum):
@@ -121,7 +129,7 @@ def _parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     scan_options = scan_parser.add_argument_group(t("cli.options_title"))
     scan_options.add_argument("-h", "--help", action="help", help=t("cli.help_help"))
     scan_options.add_argument(
-        "--format", choices=("text", "json"), default="text", help=t("cli.scan.format_help")
+        "--format", choices=_FORMATS, default="text", help=t("cli.scan.format_help")
     )
     scan_options.add_argument(
         "--output", metavar=t("cli.scan.output_metavar"), help=t("cli.scan.output_help")
@@ -221,15 +229,47 @@ def _database_urls(variables: Sequence[str]) -> tuple[list[str], str | None]:
     return urls, None
 
 
+def _format_problem(form: str, output: str | None) -> str | None:
+    """Why the report cannot be written in ``form``, found before anything is scanned."""
+    if form in _BINARY_FORMATS and output is None:
+        return t("cli.binary_needs_output", format=form)
+    needed = _REPORT_EXTRAS.get(form)
+    if needed is not None and importlib.util.find_spec(needed[0]) is None:
+        return t("cli.missing_extra", extra=needed[1])
+    return None
+
+
+def _render(report: ScanReport, form: str) -> bytes:
+    if form == "pdf":
+        return render_pdf(report)
+    if form == "xlsx":
+        return render_xlsx(report)
+    renderers = {"json": render_json, "html": render_html, "csv": render_csv}
+    return renderers.get(form, render_text)(report).encode("utf-8")
+
+
+def _to_stdout(data: bytes, form: str) -> None:
+    """CSV goes out as the bytes it is, so that Windows does not turn each CRLF into
+    CR CR LF; the other text formats take the platform's line ends."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if form == "csv" and buffer is not None:
+        sys.stdout.flush()
+        buffer.write(data)
+        buffer.flush()
+    else:
+        sys.stdout.write(data.decode("utf-8"))
+        sys.stdout.flush()
+
+
 def _progress(message: str, quiet: bool) -> None:
     if not quiet:
         print(message, file=sys.stderr)
 
 
-def _write(path: str, text: str) -> None:
+def _write(path: str, data: bytes) -> None:
     """Write the report readable by its owner only (it says where personal data is).
-    The text is encoded first, so a report that cannot be leaves an old file whole."""
-    data = text.encode("utf-8")
+    It is rendered whole before the file is opened, so a report that fails to render
+    leaves an old file as it was."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
     with open(os.open(path, flags, 0o600), "wb") as stream:
         if sys.platform != "win32":
@@ -257,7 +297,7 @@ def _scan(args: argparse.Namespace, sources: Sequence[str]) -> int:
         on_source=lambda location: _progress(t("cli.scanning", location=display(location)), quiet),
     )
     report = scan(sources, options)
-    text = render_json(report) if args.format == "json" else render_text(report)
+    data = _render(report, args.format)
     summary = report.summary
     done = t(
         "cli.done",
@@ -268,10 +308,9 @@ def _scan(args: argparse.Namespace, sources: Sequence[str]) -> int:
     _progress(done, quiet)
     try:
         if args.output is None:
-            sys.stdout.write(text)
-            sys.stdout.flush()
+            _to_stdout(data, args.format)
         else:
-            _write(args.output, text)
+            _write(args.output, data)
     except OSError as error:
         print(t("cli.output_error", error=type(error).__name__), file=sys.stderr)
         return ExitCode.USAGE
@@ -317,6 +356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if problem is not None:
         return _usage_error(scan_parser, problem)
     urls, problem = _database_urls(args.db_env)
+    if problem is None:
+        problem = _format_problem(args.format, args.output)
     if problem is not None:
         return _usage_error(scan_parser, problem)
     if args.output is not None:

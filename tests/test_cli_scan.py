@@ -1,7 +1,10 @@
+import importlib.util
 import json
 import os
 import random
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -321,3 +324,77 @@ def test_failed_database_exits_3(
     assert source["location"] == "postgresql://u:***@127.0.0.1:1/db"
     assert "Zqgizli" not in out + err and "KUNYE_KAPALI" not in out + err
     assert "Taranıyor: postgresql://u:***@127.0.0.1:1/db" in err
+
+
+_STARTS = {
+    "text": "Künye".encode(),
+    "json": b"{",
+    "html": b"<!DOCTYPE html>",
+    "pdf": b"%PDF-",
+    "csv": "﻿Departman;".encode(),
+    "xlsx": b"PK",
+}
+
+
+@pytest.mark.parametrize("form", sorted(_STARTS))
+def test_every_format_is_written_to_a_file(tmp_path: Path, form: str) -> None:
+    folder = _data(tmp_path)
+    output = tmp_path / f"rapor.{form}"
+    code = main(["scan", str(folder), "--format", form, "--output", str(output), "--quiet"])
+    assert code == ExitCode.OK
+    assert output.read_bytes().startswith(_STARTS[form])
+
+
+def _no_scan(*args: object, **kwargs: object) -> None:
+    raise AssertionError("nothing may be scanned")
+
+
+@pytest.mark.parametrize("form", ["pdf", "xlsx"])
+def test_binary_format_needs_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    form: str,
+) -> None:
+    monkeypatch.setattr("kunye.cli.scan", _no_scan)
+    assert main(["scan", str(tmp_path), "--format", form]) == ExitCode.USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert t("cli.binary_needs_output", format=form) in captured.err
+
+
+@pytest.mark.parametrize(
+    ("form", "module", "extra"),
+    [("html", "jinja2", "html"), ("pdf", "fpdf", "pdf"), ("xlsx", "openpyxl", "xlsx")],
+)
+def test_missing_report_extra_is_a_usage_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    form: str,
+    module: str,
+    extra: str,
+) -> None:
+    real = importlib.util.find_spec
+
+    def find_spec(name: str, package: str | None = None) -> object:
+        return None if name == module else real(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    monkeypatch.setattr("kunye.cli.scan", _no_scan)
+    output = tmp_path / "rapor"
+    args = ["scan", str(tmp_path), "--format", form, "--output", str(output)]
+    assert main(args) == ExitCode.USAGE
+    assert t("cli.missing_extra", extra=extra) in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_csv_to_stdout_has_single_crlf(tmp_path: Path) -> None:
+    # A real process: on Windows a text stream would turn each CRLF into CR CR LF.
+    folder = _data(tmp_path)
+    command = [sys.executable, "-m", "kunye", "scan", str(folder), "--format", "csv", "--quiet"]
+    result = subprocess.run(command, capture_output=True, check=False)
+    assert result.returncode == ExitCode.OK
+    assert result.stdout.startswith(_STARTS["csv"])
+    assert result.stdout.count(b"\r\n") == 2
+    assert b"\r\r" not in result.stdout

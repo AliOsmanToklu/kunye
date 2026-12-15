@@ -1,5 +1,6 @@
 """Design T1: no value read from the data reaches any output, whatever the options."""
 
+import io
 import json
 import os
 import re
@@ -10,6 +11,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from openpyxl import load_workbook
+from pypdf import PdfReader
 
 from kunye.cli import main
 from kunye.detectors import DataType, Validity, get
@@ -20,7 +23,16 @@ from tests.test_scan import date_formatted_ids
 
 @pytest.mark.parametrize(
     "args",
-    [[], ["--format", "json"], ["--no-samples"], ["--format", "json", "--no-samples"]],
+    [
+        [],
+        ["--format", "json"],
+        ["--no-samples"],
+        ["--format", "json", "--no-samples"],
+        ["--format", "html"],
+        ["--format", "pdf"],
+        ["--format", "csv"],
+        ["--format", "xlsx"],
+    ],
 )
 def test_no_generated_value_reaches_any_output(
     tmp_path: Path,
@@ -51,16 +63,37 @@ def test_no_generated_value_reaches_any_output(
         cells = [(value, value) for value in sorted(samples.values)[:50]]
         database.executemany(f"INSERT INTO {table} VALUES (?, ?)", cells)
         database.commit()
-    out = tmp_path / "rapor.txt"
+    out = tmp_path / "rapor"
     main(["scan", str(data), "--output", str(out), *args])
     main(["scan", str(data), *args])  # the stdout variant
     captured = capsys.readouterr()
-    haystack = captured.out + captured.err + out.read_text(encoding="utf-8") + caplog.text
+    form = args[1] if args[:1] == ["--format"] else "text"
+    haystack = captured.out + captured.err + _report_text(out, form) + caplog.text
     digits = {re.sub("[^0-9]", "", value) for value in samples.values}
-    forms = set(samples.values) | {form for form in digits if len(form) >= 6}
-    assert "bozuk.json" in haystack  # the broken file was reached and reported
-    assert "adlar.db" in haystack  # and the database, by its masked table name
-    assert not any(form in haystack for form in forms)  # no message: it would show the value
+    forms = set(samples.values) | {value for value in digits if len(value) >= 6}
+    if form in ("csv", "xlsx"):  # the inventory lists detections only
+        assert "crm.db" in haystack
+    else:
+        assert "bozuk.json" in haystack  # the broken file was reached and reported
+        assert "adlar.db" in haystack  # and the database, by its masked table name
+    if form == "pdf":  # extraction splits lines where the page wraps them
+        haystack, forms = _squash(haystack), {_squash(value) for value in forms}
+    assert not any(value in haystack for value in forms)  # no message: it would show the value
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _report_text(path: Path, form: str) -> str:
+    """The report file as searchable text."""
+    if form == "pdf":
+        return "".join(page.extract_text() for page in PdfReader(path).pages)
+    if form == "xlsx":
+        with path.open("rb") as file:
+            workbook = load_workbook(io.BytesIO(file.read()))
+        return "\n".join(str(cell.value) for row in workbook["Envanter"].rows for cell in row)
+    return path.read_text(encoding="utf-8")
 
 
 def test_no_value_reaches_the_stderr_of_a_real_process(tmp_path: Path) -> None:

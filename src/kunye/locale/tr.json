@@ -13,7 +13,7 @@
   "cli.scan.source_metavar": "KAYNAK",
   "cli.scan.db_env_help": "Veritabanı adresini (postgresql://… ya da mysql://…) tutan ortam değişkeninin adı; birden fazla verilebilir.",
   "cli.scan.db_env_metavar": "DEĞİŞKEN",
-  "cli.scan.format_help": "Rapor biçimi: text (varsayılan) ya da json.",
+  "cli.scan.format_help": "Rapor biçimi: text (varsayılan), json, html, pdf, csv (envanter) ya da xlsx (envanter). pdf ve xlsx için --output gerekir.",
   "cli.scan.output_help": "Raporu ekrana değil bu dosyaya yazar.",
   "cli.scan.output_metavar": "DOSYA",
   "cli.scan.sample_size_help": "Her dosya, sayfa ya da tablo için incelenecek en fazla satır (1–100.000, varsayılan 1.000).",
@@ -184,5 +184,6 @@
   "inventory.yes": "Evet",
   "inventory.no": "Hayır",
   "inventory.sheet": "Envanter",
-  "report.pdf_footer": "Gizli · sayfa {page}"
+  "report.pdf_footer": "Gizli · sayfa {page}",
+  "cli.binary_needs_output": "{format} biçimi ikili bir dosya üretir: --output ile bir dosya adı verin."
 }
