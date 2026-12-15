@@ -7,16 +7,17 @@ import re
 # C0 controls and DEL, C1 controls, the bidi embeddings, overrides and isolates and the
 # LRM, RLM and ALM marks that can make a name read differently from what it is ("Trojan
 # Source"), the line and paragraph separators some editors break lines at (a forged
-# report line), and lone surrogates, which cannot be written as UTF-8.
+# report line), lone surrogates, which cannot be written as UTF-8, and U+FFFE and U+FFFF,
+# which XML refuses (they would corrupt a workbook).
 _UNSAFE = re.compile(
     "[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069"
-    "\\ud800-\\udfff]"
+    "\\ud800-\\udfff\\ufffe\\uffff]"
 )
 
 
 def display(text: str) -> str:
-    """``text`` with every control, bidi control, line separator or lone surrogate
-    replaced by U+FFFD."""
+    """``text`` with every control, bidi control, line separator, lone surrogate or
+    XML non-character replaced by U+FFFD."""
     return _UNSAFE.sub("\ufffd", text)
 
 
