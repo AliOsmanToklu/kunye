@@ -127,7 +127,7 @@ def test_url_source_is_refused_without_echoing_it() -> None:
     report = scan(["s3://u:parola@b/k", "u:parola@h://x", "sqlite://k:s@h/d"])
     first, odd, sqlite = report.sources
     assert (first.kind, first.status, first.error, first.location) == (
-        SourceKind.FILES,
+        SourceKind.S3,  # a bad s3 URL: the user info is refused
         SourceStatus.FAILED,
         ErrorCode.UNSUPPORTED_SOURCE,
         "s3://***",

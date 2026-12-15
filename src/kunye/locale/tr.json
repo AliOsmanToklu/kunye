@@ -8,8 +8,8 @@
   "cli.no_command": "Bir komut belirtilmedi.",
   "cli.commands_title": "komutlar",
   "cli.sources_title": "kaynaklar",
-  "cli.scan.help": "Dosya, klasör ve veritabanlarındaki kişisel verileri bulur.",
-  "cli.scan.sources_help": "Taranacak dosya ya da klasör (SQLite dosyaları dahil); birden fazla verilebilir.",
+  "cli.scan.help": "Dosya, klasör, S3 ve veritabanlarındaki kişisel verileri bulur.",
+  "cli.scan.sources_help": "Taranacak dosya, klasör (SQLite dosyaları dahil) ya da s3://kova/önek; birden fazla verilebilir.",
   "cli.scan.source_metavar": "KAYNAK",
   "cli.scan.db_env_help": "Veritabanı adresini (postgresql://… ya da mysql://…) tutan ortam değişkeninin adı; birden fazla verilebilir.",
   "cli.scan.db_env_metavar": "DEĞİŞKEN",
@@ -24,7 +24,7 @@
   "cli.scan.quiet_help": "İlerleme mesajlarını göstermez.",
   "cli.no_sources": "Taranacak bir dosya, klasör ya da --db-env belirtilmedi.",
   "cli.positional_dsn": "Veritabanı adresi komut satırına yazılamaz: parola kabuk geçmişinde kalır. Adresi bir ortam değişkenine koyup --db-env DEĞİŞKEN ile verin.",
-  "cli.url_source": "S3 gibi adres biçimindeki kaynaklar bu sürümde desteklenmiyor.",
+  "cli.url_source": "Adres biçimindeki kaynaklardan yalnızca s3://kova/önek destekleniyor.",
   "cli.db_env_bad_name": "{position}. --db-env değeri bir ortam değişkeni adı değil. Adresi bir ortam değişkenine koyup değişkenin adını verin.",
   "cli.db_env_missing": "{position}. --db-env ile verilen ortam değişkeni tanımlı değil ya da boş.",
   "cli.db_env_bad_url": "{position}. --db-env ile verilen değişken desteklenen bir veritabanı adresi tutmuyor (postgresql://… ya da mysql://…).",
@@ -207,5 +207,11 @@
   "compare.gone_note": "Görülmemesi verinin silindiğini göstermez: taramanın kapsamını ve atlananları kontrol edin.",
   "compare.location": "{source} › {container} › \"{field}\"",
   "compare.side": "{label} · güven: {confidence} · tahmini {records} kayıt",
-  "compare.side_changed": "{label} · güven: {old_confidence} → {new_confidence} · tahmini {old_records} → {new_records} kayıt"
+  "compare.side_changed": "{label} · güven: {old_confidence} → {new_confidence} · tahmini {old_records} → {new_records} kayıt",
+  "cli.s3_bad_url": "S3 adresi s3://kova/önek biçiminde olmalı; kullanıcı adı, port, ? ya da # içeremez.",
+  "error.s3.not_found": "S3 kovası bulunamadı",
+  "error.s3.permission_denied": "S3 kovasını listeleme izni yok (s3:ListBucket)",
+  "error.s3.auth_failed": "AWS kimlik bilgileri bulunamadı ya da kabul edilmedi",
+  "error.s3.connection_failed": "S3'e bağlanılamadı",
+  "error.s3.read_error": "S3 kovası listelenemedi"
 }

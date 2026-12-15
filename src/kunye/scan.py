@@ -37,6 +37,7 @@ from kunye.sources.databases import open_database
 from kunye.sources.dsn import DB_SCHEMES, Dsn, DsnError, parse_dsn
 from kunye.sources.files import FileSource
 from kunye.sources.files.walk import check_root, is_sqlite_file
+from kunye.sources.s3 import S3Source, S3Url, S3UrlError, parse_s3_url
 
 MAX_SAMPLE_SIZE = 100_000
 # Skips that are not a failure to read: the item was never meant to be read.
@@ -57,6 +58,7 @@ _SCHEME_KINDS = {
     "mysql": SourceKind.MYSQL,
     "mariadb": SourceKind.MYSQL,
     "sqlite": SourceKind.SQLITE,
+    "s3": SourceKind.S3,
 }
 
 
@@ -165,6 +167,10 @@ class _Scan:
         source = FileSource(root, location, options.limits, options.exclude)
         return self.collect(kind, location, source.items())
 
+    def bucket(self, url: S3Url, location: str) -> SourceResult:
+        source = S3Source(url, self.options.limits, self.options.exclude)
+        return self.collect(SourceKind.S3, location, source.items())
+
     def database(self, dsn: Dsn, location: str) -> SourceResult:
         try:
             with open_database(dsn, self.options.limits) as source:
@@ -231,8 +237,9 @@ def _url_location(text: str) -> tuple[SourceKind, str]:
 def scan(
     sources: Sequence[str | os.PathLike[str]], options: ScanOptions | None = None
 ) -> ScanReport:
-    """Scan each source in turn: files and folders, SQLite files, and databases named
-    by a URL. Any other URL is reported as unsupported without echoing it."""
+    """Scan each source in turn: files and folders, SQLite files, ``s3://`` buckets and
+    databases named by a URL. Any other URL is reported as unsupported without echoing
+    it."""
     options = options or ScanOptions()
     run = _Scan(options)
     started = _now()
@@ -240,6 +247,7 @@ def scan(
     for spec in sources:
         text = os.fspath(spec)
         dsn: Dsn | None = None
+        bucket: S3Url | None = None
         error_code = ErrorCode.UNSUPPORTED_SOURCE
         if "://" in text:
             kind, location = _url_location(text)
@@ -250,12 +258,22 @@ def scan(
                     error_code = ErrorCode.CONNECTION_FAILED  # a URL no driver can use
                 else:
                     location = clean_name(dsn.location)
+            elif kind is SourceKind.S3:
+                try:
+                    bucket = parse_s3_url(text)
+                except S3UrlError:
+                    pass  # reported as unsupported, at "s3://***"
+                else:
+                    location = clean_name(f"s3://{bucket.bucket}/{bucket.prefix}")
         else:
             kind, location = SourceKind.FILES, clean_name(text)
         if options.on_source is not None:
             options.on_source(location)
         if dsn is not None:
             results.append(run.database(dsn, location))
+            continue
+        if bucket is not None:
+            results.append(run.bucket(bucket, location))
             continue
         if "://" in text:
             results.append(_failed(kind, location, error_code))

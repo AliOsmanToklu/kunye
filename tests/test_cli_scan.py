@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import jsonschema
 import pytest
@@ -13,6 +14,12 @@ import pytest
 from kunye import synthetic
 from kunye.cli import ExitCode, main, shown_argument
 from kunye.i18n import t
+from tests.s3_fixtures import BUCKET, no_aws, put, s3
+
+if TYPE_CHECKING:
+    from mypy_boto3_s3 import S3Client
+
+__all__ = ["no_aws", "s3"]  # the fixtures pytest finds here
 
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "report.v1.json"
 
@@ -130,9 +137,9 @@ def test_usage_errors_do_not_echo_values(capsys: pytest.CaptureFixture[str]) -> 
     assert "gizlisifre" not in err
     assert "Taranıyor" not in err
 
-    assert main(["scan", "s3://gizli-kova/anahtar"]) == ExitCode.USAGE
+    assert main(["scan", "ftp://gizli-kova/anahtar"]) == ExitCode.USAGE
     err = capsys.readouterr().err
-    assert "S3 gibi adres biçimindeki kaynaklar" in err
+    assert t("cli.url_source") in err
     assert "gizli" not in err
 
 
@@ -398,3 +405,42 @@ def test_csv_to_stdout_has_single_crlf(tmp_path: Path) -> None:
     assert result.stdout.startswith(_STARTS["csv"])
     assert result.stdout.count(b"\r\n") == 2
     assert b"\r\r" not in result.stdout
+
+
+def test_s3_source_is_scanned(s3: "S3Client", capsys: pytest.CaptureFixture[str]) -> None:
+    rng = random.Random(3)
+    put(s3, "kisiler.csv", "TC Kimlik No\n" + "\n".join(synthetic.tckn(rng) for _ in range(20)))
+    assert main(["scan", f"s3://{BUCKET}", "--fail-on", "high"]) == ExitCode.THRESHOLD
+    captured = capsys.readouterr()
+    assert 'kisiler.csv › "TC Kimlik No"' in captured.out
+    assert f"Taranıyor: s3://{BUCKET}/" in captured.err
+
+
+def test_a_missing_s3_bucket_exits_3(s3: "S3Client", capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["scan", "s3://kunye-yok", "--quiet"]) == ExitCode.SOURCE_ERROR
+    assert f"s3://kunye-yok/: {t('error.s3.not_found')}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("url", ["s3://u:Zqgizli@kova/x", "s3://ZQGIZLI", "s3://kova?Zqgizli"])
+def test_a_bad_s3_url_is_a_usage_error_without_echo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    monkeypatch.setattr("kunye.cli.scan", _no_scan)
+    assert main(["scan", url]) == ExitCode.USAGE
+    error = capsys.readouterr().err
+    assert t("cli.s3_bad_url") in error
+    assert "zqgizli" not in error.lower()
+
+
+def test_s3_without_boto3_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = importlib.util.find_spec
+
+    def find_spec(name: str, package: str | None = None) -> object:
+        return None if name == "boto3" else real(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    monkeypatch.setattr("kunye.cli.scan", _no_scan)
+    assert main(["scan", "s3://kova"]) == ExitCode.USAGE
+    assert t("cli.missing_extra", extra="s3") in capsys.readouterr().err

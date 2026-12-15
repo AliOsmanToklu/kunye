@@ -23,12 +23,23 @@ from kunye.models import (
     FieldResult,
     ScanReport,
     Skipped,
+    SourceKind,
     SourceResult,
     SourceStatus,
 )
 from kunye.report._display import display
 from kunye.sources.files.text import TEXT_FIELD
 
+# Errors an S3 source words its own way: a bucket is not a database.
+_S3_ERRORS = frozenset(
+    {
+        ErrorCode.NOT_FOUND,
+        ErrorCode.PERMISSION_DENIED,
+        ErrorCode.AUTH_FAILED,
+        ErrorCode.CONNECTION_FAILED,
+        ErrorCode.READ_ERROR,
+    }
+)
 _SECTION_KEYS = {
     Confidence.HIGH: "report.section.high",
     Confidence.MEDIUM: "report.section.medium",
@@ -144,6 +155,8 @@ def _skipped(item: Skipped) -> Entry:
 def _error(source: SourceResult) -> str:
     if source.error is ErrorCode.MISSING_EXTRA:
         return t("error.missing_extra", extra=source.kind.value)
+    if source.kind is SourceKind.S3 and source.error in _S3_ERRORS:
+        return t(f"error.s3.{source.error}")
     return t(f"error.{source.error}")
 
 

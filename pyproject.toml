@@ -39,7 +39,9 @@ pdf = ["fpdf2>=2.8"]
 # MySQL 8's caching_sha2_password login needs over a plain TCP connection.
 postgres = ["psycopg[binary]>=3.2"]
 mysql = ["PyMySQL[rsa]>=1.1"]
-all = ["kunye[xlsx,html,pdf,postgres,mysql]"]
+# S3: boto3 with its default credential chain.
+s3 = ["boto3>=1.35"]
+all = ["kunye[xlsx,html,pdf,postgres,mysql,s3]"]
 dev = [
     "pytest>=9.2,<10",
     "pytest-cov>=7.1",
@@ -58,6 +60,9 @@ dev = [
     "jinja2>=3.1",
     "fpdf2>=2.8",
     "pypdf>=5",
+    "boto3>=1.35",
+    "boto3-stubs[s3]",
+    "moto[s3]>=5",
 ]
 
 [project.scripts]

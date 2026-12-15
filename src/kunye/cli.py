@@ -35,6 +35,7 @@ from kunye.report.pdf import render_pdf
 from kunye.report.xlsx import render_xlsx
 from kunye.scan import MAX_SAMPLE_SIZE, ScanOptions, scan
 from kunye.sources.dsn import DB_SCHEMES, DsnError, parse_dsn
+from kunye.sources.s3 import S3UrlError, parse_s3_url
 
 _ENV_NAME = re.compile("[A-Za-z_][A-Za-z0-9_]*")
 # A connection string in keyword form (libpq "password=…", ODBC "Pwd=…") is not a path:
@@ -236,13 +237,25 @@ def _usage_error(parser: argparse.ArgumentParser, message: str) -> int:
 
 
 def _source_problem(sources: Sequence[str]) -> str | None:
-    """Why a positional source cannot be scanned, if it is a URL or a connection string."""
+    """Why a positional source cannot be scanned: a URL other than a good ``s3://`` one,
+    a connection string, or an S3 URL without boto3."""
     schemes = [source.split("://", 1)[0].lower() for source in sources if "://" in source]
     if any(scheme in DB_SCHEMES for scheme in schemes):
         return t("cli.positional_dsn")
     if any(_KEYWORD_PASSWORD.search(source) for source in sources):
         return t("cli.positional_dsn")
-    return t("cli.url_source") if schemes else None
+    if any(scheme != "s3" for scheme in schemes):
+        return t("cli.url_source")
+    for source in sources:
+        if "://" not in source:
+            continue
+        try:
+            parse_s3_url(source)
+        except S3UrlError:
+            return t("cli.s3_bad_url")
+    if schemes and importlib.util.find_spec("boto3") is None:
+        return t("cli.missing_extra", extra="s3")
+    return None
 
 
 def _database_urls(variables: Sequence[str]) -> tuple[list[str], str | None]:
