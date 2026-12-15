@@ -18,3 +18,13 @@ def display(text: str) -> str:
     """``text`` with every control, bidi control, line separator or lone surrogate
     replaced by U+FFFD."""
     return _UNSAFE.sub("\ufffd", text)
+
+
+# What a spreadsheet may read as the start of a formula, half and full width. A leading tab
+# or carriage return is one too; display() has already replaced those.
+_FORMULA_STARTS = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+
+
+def defuse(text: str) -> str:
+    """``text`` as a CSV cell no spreadsheet runs as a formula (design §8.2 T6)."""
+    return "'" + text if text.startswith(_FORMULA_STARTS) else text
