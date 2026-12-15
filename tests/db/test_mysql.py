@@ -4,6 +4,7 @@ KUNYE_TEST_MARIADB_URL (local only). Every test runs on both."""
 from __future__ import annotations
 
 import random
+import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
@@ -137,7 +138,8 @@ def test_mysql_findings(server: tuple[str, str]) -> None:
 
 def test_wrong_password_is_auth_failed(server: tuple[str, str]) -> None:
     url, schema = server
-    wrong = url.replace(":kunye-local@", ":Zq-yanlis@")
+    wrong = re.sub(r"(//[^:/@]*):[^@]*@", r"\1:Zq-yanlis@", url, count=1)
+    assert wrong != url
     source = _scan(_in(wrong, schema))
     assert (source.status, source.error) == (SourceStatus.FAILED, ErrorCode.AUTH_FAILED)
     assert "Zq-yanlis" not in repr(source)
