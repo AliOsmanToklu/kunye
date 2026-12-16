@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from kunye import synthetic
-from kunye.detectors import DataType, get, whole_value
+from kunye.detectors import DETECTORS, DataType, get, whole_value
 from kunye.detectors._text import normalize
 
 POSITIVE, DECOY, FREE_TEXT = "positive", "decoy", "free_text"
@@ -26,6 +26,9 @@ NOTES_PER_COLUMN = 30
 
 # (empty share, malformed share) per noise level.
 _NOISE = ((0.0, 0.0), (0.15, 0.10), (0.40, 0.20))
+# The types a detector finds; DataType.SPECIAL has no values to generate.
+_DETECTED = tuple(detector.id for detector in DETECTORS)
+
 _HINT_NAMES = {
     DataType.TCKN: "tc_kimlik_no",
     DataType.IBAN: "iban",
@@ -124,6 +127,8 @@ def _valid_values(rng: random.Random, data_type: DataType, count: int) -> list[s
             return [synthetic.format_plate(synthetic.plate(rng)) for _ in range(count)]
         case DataType.CARD:
             return [_card(rng, grouped) for grouped in _halves(rng, count)]
+        case DataType.SPECIAL:  # a field name, there are no values to make
+            raise ValueError(data_type.value)
 
 
 def _near_miss(rng: random.Random, data_type: DataType, value: str) -> str:
@@ -137,6 +142,8 @@ def _near_miss(rng: random.Random, data_type: DataType, value: str) -> str:
             return "00" + value[2:]
         case DataType.EMAIL:
             return value.replace("@", "", 1)
+        case DataType.SPECIAL:
+            raise ValueError(data_type.value)
 
 
 def _broken(data_type: DataType, value: str) -> str:
@@ -170,7 +177,7 @@ def _positive(
 
 def _positives(rng: random.Random) -> list[LabelledColumn]:
     columns: list[LabelledColumn] = []
-    for data_type in DataType:
+    for data_type in _DETECTED:
         for naming in ("hint", "neutral", "contrary"):
             for noise in _NOISE:
                 for size in SIZES:
@@ -243,7 +250,7 @@ def _notes(rng: random.Random) -> list[list[LabelledNote]]:
     """The notes of each free-text column, in column order."""
     columns: list[list[LabelledNote]] = []
     for with_context in (True, False):
-        for data_type in DataType:
+        for data_type in _DETECTED:
             notes = []
             for value in _valid_values(rng, data_type, NOTES_PER_COLUMN):
                 if with_context:

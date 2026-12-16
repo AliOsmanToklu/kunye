@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ view.title }}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem;
+         font: 15px/1.5 system-ui, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.05rem; margin-top: 2rem; border-bottom: 2px solid; padding-bottom: .25rem; }
+  h2.high { color: #b42318; }
+  h2.medium { color: #a15c07; }
+  h2.low { color: #175cd3; }
+  .notice { opacity: .75; margin: 0; }
+  ul { list-style: none; padding: 0; }
+  li { margin: 0 0 1rem; }
+  li strong { display: block; }
+  li p { margin: 0 0 0 1rem; }
+</style>
+</head>
+<body>
+<h1>{{ view.title }}</h1>
+{% for notice in view.notices %}
+<p class="notice">{{ notice }}</p>
+{% endfor %}
+{% for line in view.summary %}
+<p>{{ line }}</p>
+{% endfor %}
+{% for section in view.sections %}
+<h2 class="{{ section.key }}">{{ section.title }}</h2>
+<ul>
+{% for entry in section.entries %}
+<li><strong>{{ entry.heading }}</strong>
+{% for detail in entry.details %}
+<p>{{ detail }}</p>
+{% endfor %}
+</li>
+{% endfor %}
+</ul>
+{% endfor %}
+</body>
+</html>

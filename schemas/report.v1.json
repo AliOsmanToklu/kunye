@@ -104,6 +104,7 @@
         "row_estimate": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/count"}]},
         "truncated": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/truncation"}]},
         "fields_scanned": {"$ref": "#/$defs/count"},
+        "first_rows": {"type": "boolean"},
         "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}}
       }
     },
@@ -149,7 +150,7 @@
         }
       }
     },
-    "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card"]},
+    "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card", "special"]},
     "category": {
       "enum": [
         "kimlik", "iletisim", "lokasyon", "ozluk", "hukuki_islem", "musteri_islem",
@@ -166,12 +167,17 @@
     "container_kind": {"enum": ["csv", "xlsx_sheet", "json", "jsonl", "text", "table"]},
     "source_kind": {"enum": ["files", "sqlite", "postgres", "mysql", "s3"]},
     "source_status": {"enum": ["ok", "partial", "failed"]},
-    "error_code": {"enum": ["not_found", "permission_denied", "link", "not_regular", "unsupported_source"]},
+    "error_code": {
+      "enum": [
+        "not_found", "permission_denied", "link", "not_regular", "unsupported_source",
+        "connection_failed", "auth_failed", "read_error", "missing_extra"
+      ]
+    },
     "skip_code": {
       "enum": [
         "unsupported_type", "unsupported_more", "link", "not_regular", "offline_file",
         "permission_denied", "not_found", "too_large", "zip_limits", "not_xlsx", "read_error",
-        "too_deep", "limit_reached", "missing_extra"
+        "too_deep", "limit_reached", "missing_extra", "timeout", "unsupported_column"
       ]
     },
     "truncation": {
@@ -181,7 +187,7 @@
       "enum": [
         "name_hint", "checksum_valid", "structure_valid", "filled_share", "formatted_phones",
         "hint_unvalidated", "mixed_column", "contrary_name", "low_diversity", "placeholders",
-        "text_confirmed", "text_probable", "text_valid_share"
+        "text_confirmed", "text_probable", "text_valid_share", "special_name_only"
       ]
     }
   }

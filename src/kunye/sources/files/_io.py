@@ -1,17 +1,58 @@
-"""Reading text files with a byte limit and a forgiving decoder."""
+"""The bytes of a file or object, and reading them as text with a byte limit and a
+forgiving decoder."""
 
 from __future__ import annotations
 
 import codecs
 import io
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Self, TextIO
+from typing import TYPE_CHECKING, Protocol, Self, TextIO
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
 _SNIFF_BYTES = 64 * 1024
+
+# Opens the bytes from their start; each call is a new, independent stream.
+Opener = Callable[[], io.BufferedIOBase]
+
+
+class Blob(Protocol):
+    """One file or object to be parsed. ``session()`` may be nested: a remote blob
+    fetches its bytes when the outermost session starts and drops them when it ends."""
+
+    @property
+    def suffix(self) -> str:
+        """The name's extension, with its dot."""
+        ...
+
+    @property
+    def local_path(self) -> Path | None:
+        """The file on this machine, for the parsers that need one (SQLite)."""
+        ...
+
+    def session(self) -> AbstractContextManager[Opener]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class LocalBlob:
+    path: Path
+
+    @property
+    def suffix(self) -> str:
+        return self.path.suffix
+
+    @property
+    def local_path(self) -> Path:
+        return self.path
+
+    @contextmanager
+    def session(self) -> Iterator[Opener]:
+        yield lambda: self.path.open("rb")
 
 
 # UTF-32 LE first: its byte order mark starts with UTF-16 LE's.
@@ -33,11 +74,11 @@ def bom_encoding(head: bytes) -> str | None:
     return None
 
 
-def detect_encoding(path: Path) -> str:
+def detect_encoding(opener: Opener) -> str:
     """The encoding a byte order mark names; else "utf-8-sig" when the start of the
     file is UTF-8, otherwise "cp1254", the encoding of files Turkish Windows and Excel
     export."""
-    with path.open("rb") as file:
+    with opener() as file:
         head = file.read(_SNIFF_BYTES)
     bom = bom_encoding(head)
     if bom is not None:
@@ -53,7 +94,7 @@ class _Limited(io.RawIOBase):
     """A binary reader that ends after ``limit`` bytes and remembers whether the file
     had more."""
 
-    def __init__(self, raw: io.BufferedReader, limit: int) -> None:
+    def __init__(self, raw: io.BufferedIOBase, limit: int) -> None:
         super().__init__()
         self._raw = raw
         self._left = limit
@@ -83,8 +124,10 @@ class BoundedText:
     """A text stream over at most ``max_bytes`` bytes of a file. Undecodable bytes
     become U+FFFD instead of stopping the read."""
 
-    def __init__(self, path: Path, *, max_bytes: int, encoding: str, newline: str | None) -> None:
-        raw = path.open("rb")
+    def __init__(
+        self, opener: Opener, *, max_bytes: int, encoding: str, newline: str | None
+    ) -> None:
+        raw = opener()
         try:
             self._limited = _Limited(raw, max_bytes)
             self.stream: TextIO = io.TextIOWrapper(
@@ -113,5 +156,5 @@ class BoundedText:
         self.stream.close()
 
 
-def open_text(path: Path, *, max_bytes: int, encoding: str, newline: str | None) -> BoundedText:
-    return BoundedText(path, max_bytes=max_bytes, encoding=encoding, newline=newline)
+def open_text(opener: Opener, *, max_bytes: int, encoding: str, newline: str | None) -> BoundedText:
+    return BoundedText(opener, max_bytes=max_bytes, encoding=encoding, newline=newline)

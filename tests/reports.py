@@ -52,7 +52,7 @@ def detection(
     return Detection(
         data_type=data_type,
         category=category,
-        special=False,
+        special=category.special,
         confidence=confidence,
         reasons=reasons
         or (

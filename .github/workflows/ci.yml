@@ -54,6 +54,60 @@ jobs:
       - name: Smoke scan of generated samples
         run: |
           python scripts/make_samples.py --seed 1 --out samples
-          kunye scan samples --format json --output report-ci.json --quiet
+          for format in text json html pdf csv xlsx; do
+            kunye scan samples --format "$format" --output "report-ci.$format" --quiet
+          done
+          kunye compare report-ci.json report-ci.json --fail-on low --quiet
       - name: Smoke test the command
         run: kunye --version
+
+  test-db:
+    name: Databases (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    # Throwaway servers for the tests in tests/db; the passwords below exist only here.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: kunye-ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: kunye-ci
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pkunye-ci"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: kunye-ci
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      KUNYE_TEST_POSTGRES_URL: postgresql://postgres:kunye-ci@127.0.0.1:5432/postgres
+      KUNYE_TEST_MYSQL_URL: mysql://root:kunye-ci@127.0.0.1:3306/
+      KUNYE_TEST_MARIADB_URL: mariadb://root:kunye-ci@127.0.0.1:3307/
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: pytest --cov --cov-fail-under=90
+      - name: The database tests ran rather than skipped
+        run: pytest tests/db -q -rs | tee db.log && ! grep -q "SKIPPED" db.log

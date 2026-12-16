@@ -6,7 +6,8 @@ Every value is generated from the seed (``kunye.synthetic``); check-digit valid 
 may still belong to real people, so the folder is git-ignored and never committed. The
 script prints only how many files it wrote. ``expected.json`` lists every detection a
 scan of the folder must report and every item it must skip (design §10.4); the test
-``tests/test_samples.py`` holds the scan to it. Needs the ``xlsx`` extra (openpyxl).
+``tests/test_samples.py`` holds the scan to it. Needs the ``xlsx`` extra (openpyxl);
+the SQLite database needs only the standard library.
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sqlite3
 from collections.abc import Sequence
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,8 +53,16 @@ FINDINGS = (
     ("siparisler.json", "$.odeme.kart_no", "card"),
     ("olaylar.jsonl", "$.kullanici", "email"),
     ("notlar.txt", "(text)", "tckn"),
+    ("crm.db › musteriler", "tc_kimlik", "tckn"),
+    ("crm.db › musteriler", "telefon", "phone"),
+    ("crm.db › musteriler", "eposta", "email"),
+    ("crm.db › musteriler", "iban", "iban"),
+    ("crm.db › siparisler", "plaka", "plate"),
 )
-SKIPPED = (("arsiv/eski.xls", "unsupported_type"),)
+SKIPPED = (
+    ("arsiv/eski.xls", "unsupported_type"),
+    ("crm.db › musteriler › foto", "unsupported_column"),
+)
 FILES = (
     "musteriler.csv",
     "personel.xlsx",
@@ -59,6 +70,7 @@ FILES = (
     "olaylar.jsonl",
     "notlar.txt",
     "arsiv/eski.xls",
+    "crm.db",
 )
 
 
@@ -182,6 +194,40 @@ class _Writer:
         self.rng.shuffle(lines)
         (self.out / "notlar.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    def database(self) -> None:
+        """A SQLite file: customers with a photo column (skipped as binary) and orders
+        with a plate column. Its tables are found by the file's header."""
+        customers = [
+            (
+                f"Müşteri {index}",
+                self.keep(synthetic.tckn(self.rng)),
+                self.phone(synthetic.mobile(self.rng)),
+                self.keep(synthetic.email(self.rng)),
+                self.iban(),
+                self.rng.randbytes(32),
+            )
+            for index in range(1, 201)
+        ]
+        orders = [
+            (
+                index,
+                "KRG-" + self.keep(self.digits(9)),
+                self.keep(synthetic.format_plate(synthetic.plate(self.rng))),
+            )
+            for index in range(1, 151)
+        ]
+        with closing(sqlite3.connect(self.out / "crm.db")) as database:
+            database.execute(
+                "CREATE TABLE musteriler (ad TEXT, tc_kimlik TEXT, telefon TEXT,"
+                " eposta TEXT, iban TEXT, foto BLOB)"
+            )
+            database.executemany("INSERT INTO musteriler VALUES (?, ?, ?, ?, ?, ?)", customers)
+            database.execute(
+                "CREATE TABLE siparisler (id INTEGER PRIMARY KEY, kargo_no TEXT, plaka TEXT)"
+            )
+            database.executemany("INSERT INTO siparisler VALUES (?, ?, ?)", orders)
+            database.commit()
+
     def archive(self) -> None:
         folder = self.out / "arsiv"
         folder.mkdir(exist_ok=True)
@@ -198,6 +244,7 @@ def build_samples(out: Path, seed: int) -> Samples:
     writer.events()
     writer.notes()
     writer.archive()
+    writer.database()
     expected: dict[str, object] = {
         "seed": seed,
         "findings": [

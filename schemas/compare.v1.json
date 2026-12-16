@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AliOsmanToklu/kunye/schemas/compare.v1.json",
+  "title": "Künye report comparison, format_version 1",
+  "description": "Detections that are new, gone or at another confidence between two scan reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "tool", "old", "new", "summary", "differences"],
+  "properties": {
+    "format_version": {"const": "1"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {"name": {"const": "kunye"}, "version": {"type": "string"}}
+    },
+    "old": {"$ref": "#/$defs/scan"},
+    "new": {"$ref": "#/$defs/scan"},
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["new", "changed", "gone", "unchanged"],
+      "properties": {
+        "new": {"$ref": "#/$defs/count"},
+        "changed": {"$ref": "#/$defs/count"},
+        "gone": {"$ref": "#/$defs/count"},
+        "unchanged": {"$ref": "#/$defs/count"}
+      }
+    },
+    "differences": {"type": "array", "items": {"$ref": "#/$defs/difference"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_at", "tool_version"],
+      "properties": {
+        "started_at": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "tool_version": {"type": "string"}
+      }
+    },
+    "side": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["confidence", "category", "estimated_records"],
+      "properties": {
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "category": {"type": "string"},
+        "estimated_records": {"type": "integer"}
+      }
+    },
+    "difference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "source", "container", "field", "data_type", "old", "new"],
+      "properties": {
+        "change": {"enum": ["new", "changed", "gone"]},
+        "source": {"type": "string"},
+        "container": {"type": "string"},
+        "field": {"type": "string"},
+        "data_type": {"enum": ["tckn", "iban", "phone", "email", "plate", "card", "special"]},
+        "old": {"$ref": "#/$defs/side"},
+        "new": {"$ref": "#/$defs/side"}
+      }
+    }
+  }
+}

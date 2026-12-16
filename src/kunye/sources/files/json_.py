@@ -19,7 +19,7 @@ from kunye.models import ContainerKind, SkipCode, Truncation
 from kunye.redact import is_value
 from kunye.sources import FieldRef, ReadStats, Record, SkipError
 from kunye.sources.cells import cell_text, clip
-from kunye.sources.files._io import BoundedText, bom_encoding, open_text
+from kunye.sources.files._io import BoundedText, Opener, bom_encoding, open_text
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
 
@@ -118,13 +118,13 @@ class JsonContainer:
     def name(self) -> str:
         return self._found.name
 
-    def _load(self) -> _Rows:
+    def _load(self, opener: Opener) -> _Rows:
         """The document's rows."""
         limit = self._limits.max_file_bytes
         too_large = SkipError(SkipCode.TOO_LARGE, {"limit": "max_file_bytes"})
         if self._found.size > limit:
             raise too_large
-        with self._found.path.open("rb") as file:
+        with opener() as file:
             data = file.read(limit + 1)
         if len(data) > limit:  # the file grew after the walk
             raise too_large
@@ -152,9 +152,14 @@ class JsonContainer:
         return _Rows([document], depth)
 
     def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
+        with self._found.blob.session() as opener:
+            return (yield from self._read(opener, sample_size))
+
+    def _read(self, opener: Opener, sample_size: int) -> Generator[Record, None, ReadStats]:
         try:
-            rows = self._load()
+            rows = self._load(opener)
         except _Lines:
+            # Nested in this read's session, so the blob is not taken twice.
             return (yield from JsonlContainer(self._found, self._limits).read(sample_size))
         count = min(len(rows.items), self._limits.max_rows_read)
         records = _Records(
@@ -186,19 +191,19 @@ class JsonlContainer:
     def name(self) -> str:
         return self._found.name
 
-    def _open(self) -> BoundedText:
-        with self._found.path.open("rb") as file:
+    def _open(self, opener: Opener) -> BoundedText:
+        with opener() as file:
             encoding = bom_encoding(file.read(4)) or "utf-8-sig"
         return open_text(
-            self._found.path,
+            opener,
             max_bytes=self._limits.max_file_bytes,
             encoding=encoding,
             newline=None,
         )
 
-    def _count(self) -> tuple[int, Truncation | None]:
+    def _count(self, opener: Opener) -> tuple[int, Truncation | None]:
         count = 0
-        with self._open() as bounded:
+        with self._open(opener) as bounded:
             for _ in _filled(bounded.stream):
                 if count == self._limits.max_rows_read:
                     return count, Truncation.MAX_ROWS_READ
@@ -206,9 +211,13 @@ class JsonlContainer:
             return count, Truncation.MAX_FILE_BYTES if bounded.truncated else None
 
     def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
-        count, truncated = self._count()
+        with self._found.blob.session() as opener:
+            return (yield from self._read(opener, sample_size))
+
+    def _read(self, opener: Opener, sample_size: int) -> Generator[Record, None, ReadStats]:
+        count, truncated = self._count(opener)
         records = _Records(self._limits.max_cell_chars, truncated)
-        with self._open() as bounded:
+        with self._open(opener) as bounded:
             lines = _filled(bounded.stream)
             for line in take(lines, pick(count, sample_size, self._found.name)):
                 try:

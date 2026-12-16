@@ -12,7 +12,7 @@ import os
 import re
 import secrets
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,9 +32,12 @@ from kunye.models import (
     Truncation,
 )
 from kunye.redact import clean_name
-from kunye.sources import Container, FieldRef, SkipError
+from kunye.sources import Container, FieldRef, SkipError, SourceError
+from kunye.sources.databases import open_database
+from kunye.sources.dsn import DB_SCHEMES, Dsn, DsnError, parse_dsn
 from kunye.sources.files import FileSource
-from kunye.sources.files.walk import check_root
+from kunye.sources.files.walk import check_root, is_sqlite_file
+from kunye.sources.s3 import S3Source, S3Url, S3UrlError, parse_s3_url
 
 MAX_SAMPLE_SIZE = 100_000
 # Skips that are not a failure to read: the item was never meant to be read.
@@ -45,6 +48,7 @@ _HARMLESS_SKIPS = frozenset(
         SkipCode.LINK,
         SkipCode.NOT_REGULAR,
         SkipCode.OFFLINE_FILE,
+        SkipCode.UNSUPPORTED_COLUMN,
     }
 )
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
@@ -54,6 +58,7 @@ _SCHEME_KINDS = {
     "mysql": SourceKind.MYSQL,
     "mariadb": SourceKind.MYSQL,
     "sqlite": SourceKind.SQLITE,
+    "s3": SourceKind.S3,
 }
 
 
@@ -130,7 +135,10 @@ class _Scan:
         truncated = stats.truncated
         if truncated is None and too_many_fields:
             truncated = Truncation.MAX_FIELDS
+        # A head-of-table sample is never the whole container, even when as many rows
+        # were read as were sampled.
         exact = stats.rows_sampled == stats.rows_read and truncated is None
+        exact = exact and not stats.first_rows
         results = (
             accumulator.finish(
                 rows_sampled=stats.rows_sampled, row_estimate=stats.row_estimate, exact=exact
@@ -151,36 +159,63 @@ class _Scan:
                 for result in results
                 if result is not None
             ),
+            first_rows=stats.first_rows,
         )
 
-    def files(self, root: Path, location: str) -> SourceResult:
+    def files(self, root: Path, location: str, kind: SourceKind) -> SourceResult:
         options = self.options
         source = FileSource(root, location, options.limits, options.exclude)
+        return self.collect(kind, location, source.items())
+
+    def bucket(self, url: S3Url, location: str) -> SourceResult:
+        source = S3Source(url, self.options.limits, self.options.exclude)
+        return self.collect(SourceKind.S3, location, source.items())
+
+    def database(self, dsn: Dsn, location: str) -> SourceResult:
+        try:
+            with open_database(dsn, self.options.limits) as source:
+                return self.collect(dsn.kind, location, source.items())
+        except SourceError as error:  # the connection was refused or failed
+            return _failed(dsn.kind, location, error.code)
+
+    def collect(
+        self, kind: SourceKind, location: str, items: Iterable[Container | Skipped]
+    ) -> SourceResult:
+        """One source's containers read in turn. A SourceError while listing them fails
+        the source but keeps what was read before it."""
         containers: list[ContainerResult] = []
         skipped: list[Skipped] = []
+        error: ErrorCode | None = None
         with warnings.catch_warnings():
             # A parser's warning can quote a cell (openpyxl: "the serial value <raw> is
             # outside the limits for dates") and would reach stderr (T1). "ignore" also
             # keeps the text out of the warning registry; other categories are left as
             # they are, so a ResourceWarning still surfaces.
             warnings.simplefilter("ignore", UserWarning)
-            for item in source.items():
-                if isinstance(item, Skipped):
-                    skipped.append(_clean_skip(item))
-                    continue
-                result = self.container(item)
-                if isinstance(result, Skipped):
-                    skipped.append(_clean_skip(result))
-                else:
-                    containers.append(result)
+            try:
+                for item in items:
+                    if isinstance(item, Skipped):
+                        skipped.append(_clean_skip(item))
+                        continue
+                    result = self.container(item)
+                    if isinstance(result, Skipped):
+                        skipped.append(_clean_skip(result))
+                    else:
+                        containers.append(result)
+            except SourceError as failure:
+                error = failure.code
         partial = any(container.truncated for container in containers) or any(
             item.code not in _HARMLESS_SKIPS for item in skipped
         )
+        if error is not None:
+            status = SourceStatus.FAILED
+        else:
+            status = SourceStatus.PARTIAL if partial else SourceStatus.OK
         return SourceResult(
-            kind=SourceKind.FILES,
+            kind=kind,
             location=location,
-            status=SourceStatus.PARTIAL if partial else SourceStatus.OK,
-            error=None,
+            status=status,
+            error=error,
             containers=tuple(containers),
             skipped=tuple(skipped),
         )
@@ -202,29 +237,56 @@ def _url_location(text: str) -> tuple[SourceKind, str]:
 def scan(
     sources: Sequence[str | os.PathLike[str]], options: ScanOptions | None = None
 ) -> ScanReport:
-    """Scan each source in turn. Files and folders are read in phase 1; a URL source is
-    reported as unsupported without echoing it."""
+    """Scan each source in turn: files and folders, SQLite files, ``s3://`` buckets and
+    databases named by a URL. Any other URL is reported as unsupported without echoing
+    it."""
     options = options or ScanOptions()
     run = _Scan(options)
     started = _now()
     results: list[SourceResult] = []
     for spec in sources:
         text = os.fspath(spec)
+        dsn: Dsn | None = None
+        bucket: S3Url | None = None
+        error_code = ErrorCode.UNSUPPORTED_SOURCE
         if "://" in text:
             kind, location = _url_location(text)
+            if text.split("://", 1)[0].lower() in DB_SCHEMES:
+                try:
+                    dsn = parse_dsn(text)
+                except DsnError:
+                    error_code = ErrorCode.CONNECTION_FAILED  # a URL no driver can use
+                else:
+                    location = clean_name(dsn.location)
+            elif kind is SourceKind.S3:
+                try:
+                    bucket = parse_s3_url(text)
+                except S3UrlError:
+                    pass  # reported as unsupported, at "s3://***"
+                else:
+                    location = clean_name(f"s3://{bucket.bucket}/{bucket.prefix}")
         else:
             kind, location = SourceKind.FILES, clean_name(text)
         if options.on_source is not None:
             options.on_source(location)
+        if dsn is not None:
+            results.append(run.database(dsn, location))
+            continue
+        if bucket is not None:
+            results.append(run.bucket(bucket, location))
+            continue
         if "://" in text:
-            results.append(_failed(kind, location, ErrorCode.UNSUPPORTED_SOURCE))
+            results.append(_failed(kind, location, error_code))
             continue
         root = Path(text)
         error = check_root(root)
         if error is not None:
             results.append(_failed(kind, location, error))
         else:
-            results.append(run.files(root, location))
+            # A SQLite file given directly is a database source of its own (plan
+            # decision 6); one found in a folder belongs to the files source.
+            kind = SourceKind.SQLITE if is_sqlite_file(root) else SourceKind.FILES
+            results.append(run.files(root, location, kind))
     return ScanReport(
         started_at=started,
         finished_at=_now(),

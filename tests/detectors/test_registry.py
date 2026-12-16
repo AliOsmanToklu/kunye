@@ -44,7 +44,7 @@ def test_registry_order_and_lookup() -> None:
         "plate",
         "card",
     ]
-    for data_type in DataType:
+    for data_type in set(DataType) - {DataType.SPECIAL}:
         assert get(data_type).id is data_type
 
 

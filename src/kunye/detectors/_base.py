@@ -22,6 +22,8 @@ class DataType(enum.StrEnum):
     EMAIL = "email"
     PLATE = "plate"
     CARD = "card"
+    # Not a detector: a field name that points at special-category data (§7.2 addendum).
+    SPECIAL = "special"
 
 
 class Strength(enum.StrEnum):

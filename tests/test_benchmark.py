@@ -58,7 +58,7 @@ def test_benchmark_targets() -> None:
         if column.group not in (POSITIVE, DECOY):
             continue
         counted = {data_type for data_type, level in predicted.items() if level in _COUNTED}
-        for data_type in DataType:
+        for data_type in (d.id for d in DETECTORS):
             truth, guess = data_type in column.truth, data_type in counted
             tp[data_type] += truth and guess
             fp[data_type] += guess and not truth

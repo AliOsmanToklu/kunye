@@ -5,13 +5,14 @@ from pathlib import Path
 from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
+from kunye.sources.files._io import LocalBlob
 from kunye.sources.files.text import TEXT_FIELD, TextContainer
 from kunye.sources.files.walk import FoundFile
 from tests.sources.records import column, drain
 
 
 def _text(path: Path, limits: Limits | None = None) -> TextContainer:
-    found = FoundFile(path, path.name, ContainerKind.TEXT, path.stat().st_size)
+    found = FoundFile(LocalBlob(path), path.name, ContainerKind.TEXT, path.stat().st_size)
     return TextContainer(found, limits or Limits())
 
 

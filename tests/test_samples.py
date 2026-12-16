@@ -81,6 +81,7 @@ def test_main_writes_files_and_manifest(tmp_path: Path, capsys: pytest.CaptureFi
     written = sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file())
     assert written == [
         "arsiv/eski.xls",
+        "crm.db",
         "expected.json",
         "musteriler.csv",
         "notlar.txt",
@@ -89,9 +90,32 @@ def test_main_writes_files_and_manifest(tmp_path: Path, capsys: pytest.CaptureFi
         "siparisler.json",
     ]
     stdout = capsys.readouterr().out
-    assert stdout == "wrote 7 files\n"
+    assert stdout == "wrote 8 files\n"
     samples = make_samples.build_samples(tmp_path / "again", seed=5)
     assert not any(value in stdout for value in samples.values)
     assert (out / "musteriler.csv").read_bytes() == (
         tmp_path / "again" / "musteriler.csv"
     ).read_bytes()
+
+
+def test_samples_hold_a_sqlite_database(tmp_path: Path) -> None:
+    samples = make_samples.build_samples(tmp_path, seed=2026)
+    findings = {tuple(item.values()) for item in samples.expected["findings"]}
+    arrow = "\u203a"
+    assert {
+        (f"crm.db {arrow} musteriler", "tc_kimlik", "tckn", "high"),
+        (f"crm.db {arrow} musteriler", "telefon", "phone", "high"),
+        (f"crm.db {arrow} musteriler", "eposta", "email", "high"),
+        (f"crm.db {arrow} musteriler", "iban", "iban", "high"),
+        (f"crm.db {arrow} siparisler", "plaka", "plate", "high"),
+    } <= findings
+    skipped = {tuple(item.values()) for item in samples.expected["skipped"]}
+    assert (f"crm.db {arrow} musteriler {arrow} foto", "unsupported_column") in skipped
+    report = kunye.scan([tmp_path])
+    tables = {
+        container.name: container
+        for container in report.sources[0].containers
+        if container.name.startswith("crm.db")
+    }
+    assert set(tables) == {f"crm.db {arrow} musteriler", f"crm.db {arrow} siparisler"}
+    assert report.sources[0].status.value == "ok"

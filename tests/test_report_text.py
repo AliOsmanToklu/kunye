@@ -2,6 +2,7 @@ import dataclasses
 from datetime import UTC, datetime
 
 from kunye.detectors import DataType
+from kunye.i18n import t
 from kunye.kvkk import VerbisCategory
 from kunye.limits import Limits
 from kunye.models import (
@@ -32,6 +33,7 @@ _SAMPLE_PARAMS: dict[str, str | int] = {
     "count": 7,
     "limit": "max_rows_read",
     "error": "ValueError",
+    "type": "bytea",
     "extra": "xlsx",
 }
 
@@ -206,3 +208,32 @@ def test_reasons_render_numbers_and_labels() -> None:
     text = render_text(dataclasses.replace(report, sources=(files,)))
     assert "(12.345 değer)" in text
     assert "payı: %7." in text
+
+
+def test_first_rows_note_and_new_codes_are_rendered() -> None:
+    report = build_report()
+    first = report.sources[0]
+    container = dataclasses.replace(first.containers[0], first_rows=True)
+    skipped = (
+        Skipped("public.t", SkipCode.TIMEOUT, {"limit": "lock_timeout_ms"}),
+        Skipped("public.t \u203a foto", SkipCode.UNSUPPORTED_COLUMN, {"type": "bytea"}),
+    )
+    first = dataclasses.replace(
+        first, containers=(container, *first.containers[1:]), skipped=first.skipped + skipped
+    )
+    failed = tuple(
+        SourceResult(kind, f"{kind.value}://u:***@h/db", SourceStatus.FAILED, code, (), ())
+        for kind, code in (
+            (SourceKind.POSTGRES, ErrorCode.CONNECTION_FAILED),
+            (SourceKind.MYSQL, ErrorCode.AUTH_FAILED),
+            (SourceKind.POSTGRES, ErrorCode.READ_ERROR),
+            (SourceKind.MYSQL, ErrorCode.MISSING_EXTRA),
+        )
+    )
+    text = render_text(dataclasses.replace(report, sources=(first, *report.sources[1:], *failed)))
+    assert t("report.first_rows") in text
+    assert t("skip.timeout", limit=t("limit.lock_timeout_ms")) in text
+    assert t("skip.unsupported_column", type="bytea") in text
+    for code in ("connection_failed", "auth_failed", "read_error"):
+        assert t(f"error.{code}") in text
+    assert t("error.missing_extra", extra="mysql") in text

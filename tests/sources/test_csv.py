@@ -7,6 +7,7 @@ import pytest
 from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
+from kunye.sources.files._io import LocalBlob
 from kunye.sources.files.csv_ import CsvContainer
 from kunye.sources.files.text import TextContainer
 from kunye.sources.files.walk import FoundFile, file_kind
@@ -16,7 +17,7 @@ from tests.sources.records import column, drain
 def _found(path: Path) -> FoundFile:
     kind = file_kind(path.name)
     assert kind is not None
-    return FoundFile(path, path.name, kind, path.stat().st_size)
+    return FoundFile(LocalBlob(path), path.name, kind, path.stat().st_size)
 
 
 def _csv(path: Path, limits: Limits | None = None) -> CsvContainer:
@@ -189,7 +190,7 @@ def test_csv_error_in_the_second_pass_marks_parse_error(
     # A file that grows a too-long field between the two passes.
     lines = ["Ad,Not", "Kişi 1,kısa", "Kişi 2," + "x" * 200_000]
     container = _csv(_write_lines(tmp_path / "changed.csv", lines))
-    monkeypatch.setattr(container, "_count", lambda encoding, delimiter: (True, 2, None))
+    monkeypatch.setattr(container, "_count", lambda opener, encoding, delimiter: (True, 2, None))
     records, stats = drain(container)
     assert column(records, "Ad") == ["Kişi 1"]
     assert (stats.rows_sampled, stats.truncated) == (1, Truncation.PARSE_ERROR)

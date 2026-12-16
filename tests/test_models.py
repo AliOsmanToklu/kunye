@@ -1,3 +1,4 @@
+import dataclasses
 import enum
 import json
 import string
@@ -13,6 +14,7 @@ from kunye.detectors import DataType
 from kunye.kvkk import VerbisCategory
 from kunye.limits import Limits
 from kunye.models import (
+    ERROR_PARAMS,
     REASON_PARAMS,
     SKIP_PARAMS,
     Confidence,
@@ -20,6 +22,10 @@ from kunye.models import (
     ReasonCode,
     ScanReport,
     SkipCode,
+    Skipped,
+    SourceKind,
+    SourceResult,
+    SourceStatus,
     Truncation,
 )
 from tests.reports import build_report
@@ -109,6 +115,12 @@ def test_limits_to_dict_has_every_field() -> None:
     limits = Limits()
     assert limits.to_dict() == {item.name: getattr(limits, item.name) for item in fields(Limits)}
     assert limits.max_file_bytes == 200 * 2**20 and limits.max_cell_chars == 10_000
+    assert (
+        limits.statement_timeout_ms,
+        limits.lock_timeout_ms,
+        limits.connect_timeout_s,
+        limits.max_tables,
+    ) == (30_000, 2_000, 10, 1_000)
 
 
 def _placeholders(entry: str | Mapping[str, str]) -> set[str]:
@@ -126,9 +138,54 @@ def test_every_code_has_a_message_with_matching_params() -> None:
         )
     for skip in SkipCode:
         assert _placeholders(catalog[f"skip.{skip}"]) == SKIP_PARAMS[skip], skip
+    assert set(ERROR_PARAMS) == set(ErrorCode)
     for error in ErrorCode:
-        assert not _placeholders(catalog[f"error.{error}"]), error
+        assert _placeholders(catalog[f"error.{error}"]) == ERROR_PARAMS[error], error
     for name in [item.name for item in fields(Limits)] + [item.value for item in Truncation]:
         assert f"limit.{name}" in catalog, name
     for level in Confidence:
         assert f"confidence.{level}" in catalog, level
+
+
+def _with_first_rows(report: ScanReport) -> ScanReport:
+    first, *rest = report.sources
+    containers = (dataclasses.replace(first.containers[0], first_rows=True), *first.containers[1:])
+    return dataclasses.replace(
+        report, sources=(dataclasses.replace(first, containers=containers), *rest)
+    )
+
+
+def test_first_rows_round_trips_and_defaults_to_false() -> None:
+    report = _with_first_rows(build_report())
+    data = report.to_dict()
+    assert data["sources"][0]["containers"][0]["first_rows"] is True
+    assert data["sources"][0]["containers"][1]["first_rows"] is False
+    assert ScanReport.from_dict(json.loads(json.dumps(data))) == report
+    for container in data["sources"][0]["containers"]:
+        del container["first_rows"]  # a report written by 0.1.0
+    assert _valid(data)
+    loaded = ScanReport.from_dict(data)
+    assert not any(container.first_rows for container in loaded.sources[0].containers)
+
+
+def test_new_codes_validate_against_the_schema() -> None:
+    report = _with_first_rows(build_report())
+    failed = tuple(
+        SourceResult(
+            SourceKind.POSTGRES, "postgresql://u:***@h/db", SourceStatus.FAILED, code, (), ()
+        )
+        for code in (
+            ErrorCode.CONNECTION_FAILED,
+            ErrorCode.AUTH_FAILED,
+            ErrorCode.READ_ERROR,
+            ErrorCode.MISSING_EXTRA,
+        )
+    )
+    skipped = (
+        Skipped("public.t", SkipCode.TIMEOUT, {"limit": "statement_timeout_ms"}),
+        Skipped("public.t \u203a foto", SkipCode.UNSUPPORTED_COLUMN, {"type": "bytea"}),
+    )
+    first = dataclasses.replace(report.sources[0], skipped=report.sources[0].skipped + skipped)
+    report = dataclasses.replace(report, sources=(first, *report.sources[1:], *failed))
+    jsonschema.Draft202012Validator(_schema()).validate(report.to_dict())
+    assert ScanReport.from_dict(report.to_dict()) == report

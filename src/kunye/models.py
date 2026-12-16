@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 
 from kunye import __version__
 from kunye.detectors import DataType
+from kunye.i18n import t
 from kunye.kvkk import VerbisCategory
 from kunye.limits import Limits
 
@@ -89,6 +90,7 @@ class ReasonCode(enum.StrEnum):
     TEXT_CONFIRMED = "text_confirmed"
     TEXT_PROBABLE = "text_probable"
     TEXT_VALID_SHARE = "text_valid_share"
+    SPECIAL_NAME_ONLY = "special_name_only"
 
 
 # The parameters each reason carries; the catalog text may also use {label}, the data
@@ -107,6 +109,7 @@ REASON_PARAMS: Mapping[ReasonCode, frozenset[str]] = {
     ReasonCode.TEXT_CONFIRMED: frozenset({"count"}),
     ReasonCode.TEXT_PROBABLE: frozenset({"count"}),
     ReasonCode.TEXT_VALID_SHARE: frozenset({"percent"}),
+    ReasonCode.SPECIAL_NAME_ONLY: frozenset(),
 }
 
 
@@ -125,6 +128,8 @@ class SkipCode(enum.StrEnum):
     TOO_DEEP = "too_deep"
     LIMIT_REACHED = "limit_reached"
     MISSING_EXTRA = "missing_extra"
+    TIMEOUT = "timeout"  # a query ran past statement_timeout_ms or lock_timeout_ms
+    UNSUPPORTED_COLUMN = "unsupported_column"  # binary, spatial or large-object column
 
 
 SKIP_PARAMS: Mapping[SkipCode, frozenset[str]] = {
@@ -142,6 +147,8 @@ SKIP_PARAMS: Mapping[SkipCode, frozenset[str]] = {
     SkipCode.TOO_DEEP: frozenset(),
     SkipCode.LIMIT_REACHED: frozenset({"limit"}),
     SkipCode.MISSING_EXTRA: frozenset({"extra"}),
+    SkipCode.TIMEOUT: frozenset({"limit"}),
+    SkipCode.UNSUPPORTED_COLUMN: frozenset({"type"}),  # the type name from the catalog
 }
 
 
@@ -153,6 +160,18 @@ class ErrorCode(enum.StrEnum):
     LINK = "link"
     NOT_REGULAR = "not_regular"
     UNSUPPORTED_SOURCE = "unsupported_source"
+    CONNECTION_FAILED = "connection_failed"
+    AUTH_FAILED = "auth_failed"
+    READ_ERROR = "read_error"  # connected, but the list of tables could not be read
+    MISSING_EXTRA = "missing_extra"  # the database driver is not installed
+
+
+# Error messages take no parameters from the report, except the extra to install, which
+# the renderer derives from the source kind.
+ERROR_PARAMS: Mapping[ErrorCode, frozenset[str]] = {
+    code: frozenset({"extra"}) if code is ErrorCode.MISSING_EXTRA else frozenset()
+    for code in ErrorCode
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +190,14 @@ class Detection:
     stats: Mapping[str, int | float]
     estimated_records: int
     samples: tuple[str, ...]  # masked; empty with --no-samples
+
+    @property
+    def label(self) -> str:
+        """What the finding is called: the data type, or for a name-only special-category
+        finding its category."""
+        if self.data_type is DataType.SPECIAL:
+            return t(f"category.{self.category.value}")
+        return t(f"data_type.{self.data_type.value}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +218,9 @@ class ContainerResult:
     truncated: Truncation | None
     fields_scanned: int
     fields: tuple[FieldResult, ...]  # only fields with a detection
+    # The sample is the container's first rows and the container was not read whole: it
+    # may not represent the rest (a table without a key or statistics to spread over).
+    first_rows: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +370,7 @@ def _container_dict(container: ContainerResult) -> dict[str, Any]:
         "row_estimate": container.row_estimate,
         "truncated": None if container.truncated is None else container.truncated.value,
         "fields_scanned": container.fields_scanned,
+        "first_rows": container.first_rows,
         "fields": [
             {
                 "name": result.name,
@@ -402,6 +433,7 @@ def _container_from(data: Mapping[str, Any]) -> ContainerResult:
             )
             for item in data["fields"]
         ),
+        first_rows=data.get("first_rows", False),  # absent in 0.1.0 reports
     )
 
 

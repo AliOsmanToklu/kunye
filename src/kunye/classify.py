@@ -26,6 +26,7 @@ from kunye.detectors.hints import (
     is_free_text_name,
     name_matches,
 )
+from kunye.detectors.special import special_categories
 from kunye.models import Confidence, Detection, FieldMode, FieldResult, Reason, ReasonCode
 from kunye.sources import FieldRef
 
@@ -450,6 +451,30 @@ class FieldAccumulator:
             samples=tuple(samples),
         )
 
+    def _special(
+        self, *, rows_sampled: int, row_estimate: int | None, exact: bool
+    ) -> tuple[Detection, ...]:
+        """Name-only findings for special categories: structured fields with values, at
+        low confidence, and never a sample, not even a masked one."""
+        if not self._non_empty or self.mode() is not FieldMode.STRUCTURED:
+            return ()
+        count = self._non_empty
+        if not exact and row_estimate is not None and rows_sampled:
+            count = round(count * row_estimate / rows_sampled)
+        return tuple(
+            Detection(
+                data_type=DataType.SPECIAL,
+                category=category,
+                special=True,
+                confidence=Confidence.LOW,
+                reasons=(Reason(ReasonCode.SPECIAL_NAME_ONLY, {}),),
+                stats={"non_empty": self._non_empty},
+                estimated_records=count,
+                samples=(),
+            )
+            for category in special_categories(self.field.hint)
+        )
+
     def finish(
         self, *, rows_sampled: int, row_estimate: int | None, exact: bool
     ) -> FieldResult | None:
@@ -464,7 +489,7 @@ class FieldAccumulator:
                 )
             )
             is not None
-        )
+        ) + self._special(rows_sampled=rows_sampled, row_estimate=row_estimate, exact=exact)
         if not detections:
             return None
         return FieldResult(self.field.name, self.mode(), self._non_empty, detections)

@@ -43,6 +43,7 @@ def test_label_comes_from_the_catalog() -> None:
         "email",
         "plate",
         "card",
+        "special",  # a field name, not a detector (kunye.detectors.special)
     }
 
 

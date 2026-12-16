@@ -23,7 +23,7 @@ def test_corpus_shape() -> None:
     assert groups["free_text"] == 15
     positives = [column for column in columns if column.group == "positive"]
     per_type = Counter(next(iter(column.truth)) for column in positives)
-    assert per_type == dict.fromkeys(DataType, 18)
+    assert per_type == dict.fromkeys(set(DataType) - {DataType.SPECIAL}, 18)
     assert {len(column.values) for column in positives} == {20, 1000}
     decoys = [column for column in columns if column.group == "decoy"]
     assert {len(column.values) for column in decoys} == {20, 1000}
@@ -70,7 +70,7 @@ def test_positive_noise_levels_are_exact() -> None:
 def test_decoy_columns_are_not_mostly_valid() -> None:
     for index, column in enumerate(benchmark_columns()):
         if column.group == "decoy":
-            for data_type in DataType:
+            for data_type in (d.id for d in DETECTORS):
                 assert _valid_share(column, data_type) < 0.5, (index, data_type.value)
 
 

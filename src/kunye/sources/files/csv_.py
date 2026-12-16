@@ -19,7 +19,7 @@ from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
 from kunye.sources import ReadStats, Record
 from kunye.sources.cells import Columns, looks_like_header
-from kunye.sources.files._io import BoundedText, detect_encoding, open_text
+from kunye.sources.files._io import BoundedText, Opener, detect_encoding, open_text
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
 
@@ -85,26 +85,28 @@ class CsvContainer:
     def name(self) -> str:
         return self._found.name
 
-    def _open(self, encoding: str) -> BoundedText:
+    def _open(self, opener: Opener, encoding: str) -> BoundedText:
         return open_text(
-            self._found.path,
+            opener,
             max_bytes=self._limits.max_file_bytes,
             encoding=encoding,
             newline="",
         )
 
-    def _delimiter(self, encoding: str) -> str:
-        if self._found.path.suffix.lower() == ".tsv":
+    def _delimiter(self, opener: Opener, encoding: str) -> str:
+        if self._found.blob.suffix.lower() == ".tsv":
             return "\t"
-        with self._open(encoding) as bounded:
+        with self._open(opener, encoding) as bounded:
             sample = bounded.stream.read(_SNIFF_CHARS)
         return sniff_delimiter(sample)
 
-    def _count(self, encoding: str, delimiter: str) -> tuple[bool, int, Truncation | None]:
+    def _count(
+        self, opener: Opener, encoding: str, delimiter: str
+    ) -> tuple[bool, int, Truncation | None]:
         """First pass: whether the first row is a header, how many data rows follow (up
         to the row limit), and why the count stopped short of the end, if it did."""
         has_header, count = False, 0
-        with self._open(encoding) as bounded:
+        with self._open(opener, encoding) as bounded:
             rows = _filled(csv.reader(_lines(bounded.stream, self._limits), delimiter=delimiter))
             try:
                 first = next(rows, None)
@@ -120,13 +122,17 @@ class CsvContainer:
             return has_header, count, Truncation.MAX_FILE_BYTES if bounded.truncated else None
 
     def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
-        encoding = detect_encoding(self._found.path)
-        delimiter = self._delimiter(encoding)
-        has_header, count, truncated = self._count(encoding, delimiter)
+        with self._found.blob.session() as opener:
+            return (yield from self._read(opener, sample_size))
+
+    def _read(self, opener: Opener, sample_size: int) -> Generator[Record, None, ReadStats]:
+        encoding = detect_encoding(opener)
+        delimiter = self._delimiter(opener, encoding)
+        has_header, count, truncated = self._count(opener, encoding, delimiter)
         sampled = 0
         limits = self._limits
         columns = Columns([], limits.max_cell_chars, max_fields=limits.max_fields)
-        with self._open(encoding) as bounded:
+        with self._open(opener, encoding) as bounded:
             rows = _filled(csv.reader(_lines(bounded.stream, limits), delimiter=delimiter))
             try:
                 if has_header:

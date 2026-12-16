@@ -1,6 +1,6 @@
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,7 @@ from kunye import synthetic
 from kunye.limits import Limits
 from kunye.models import (
     Confidence,
+    ContainerKind,
     ContainerResult,
     ErrorCode,
     ScanReport,
@@ -22,7 +23,8 @@ from kunye.models import (
     Truncation,
 )
 from kunye.report import render_json, render_text
-from kunye.scan import ScanOptions, scan
+from kunye.scan import ScanOptions, _Scan, scan
+from kunye.sources import FieldRef, ReadStats, Record
 from kunye.sources.files import walk as walk_module
 from kunye.sources.files.csv_ import CsvContainer
 from kunye.sources.files.walk import FoundFile
@@ -121,16 +123,17 @@ def test_unsupported_and_missing_sources(tmp_path: Path) -> None:
 
 
 def test_url_source_is_refused_without_echoing_it() -> None:
-    report = scan(["postgresql://u:parola@h/db", "u:parola@h://x", "mysql://k:s@h/d"])
-    first, odd, mysql = report.sources
+    # Database URLs are sources (tests/test_scan_databases.py); other URLs are refused.
+    report = scan(["s3://u:parola@b/k", "u:parola@h://x", "sqlite://k:s@h/d"])
+    first, odd, sqlite = report.sources
     assert (first.kind, first.status, first.error, first.location) == (
-        SourceKind.POSTGRES,
+        SourceKind.S3,  # a bad s3 URL: the user info is refused
         SourceStatus.FAILED,
         ErrorCode.UNSUPPORTED_SOURCE,
-        "postgresql://***",
+        "s3://***",
     )
     assert odd.location == "***://***"
-    assert (mysql.kind, mysql.location) == (SourceKind.MYSQL, "mysql://***")
+    assert (sqlite.kind, sqlite.location) == (SourceKind.SQLITE, "sqlite://***")
     text = json.dumps(report.to_dict())
     assert "parola" not in text
     assert "k:s" not in text
@@ -149,8 +152,14 @@ def test_read_error_becomes_a_code(tmp_path: Path) -> None:
     assert [container.name for container in source.containers] == ["musteri.csv"]
 
 
-def test_skip_error_keeps_its_code(tmp_path: Path) -> None:
-    (tmp_path / "derin.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+def test_skip_error_keeps_its_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def out_of_stack(text: str) -> object:
+        raise RecursionError
+
+    # A parser out of stack (where that happens depends on the interpreter: see
+    # tests/sources/test_json.py::test_deep_json).
+    monkeypatch.setattr(json, "loads", out_of_stack)
+    (tmp_path / "derin.json").write_text("[[]]", encoding="utf-8")
     [source] = scan([tmp_path]).sources
     assert source.skipped == (Skipped("derin.json", SkipCode.TOO_DEEP, {}),)
     assert source.status is SourceStatus.PARTIAL
@@ -166,7 +175,8 @@ def test_file_vanishing_after_walk_is_skipped(
     def walk_then_delete(root: Path, **options: Any) -> Iterator[FoundFile | Skipped]:
         for item in original(root, **options):
             if isinstance(item, FoundFile) and item.name == "silinecek.csv":
-                item.path.unlink()
+                assert item.blob.local_path is not None
+                item.blob.local_path.unlink()
             yield item
 
     monkeypatch.setattr(walk_module, "walk", walk_then_delete)
@@ -235,8 +245,8 @@ def test_no_samples_option(tmp_path: Path) -> None:
 
 def test_on_source_and_sample_size_validation(tmp_path: Path) -> None:
     seen: list[str] = []
-    scan([tmp_path, "postgresql://u:parola@h/db"], ScanOptions(on_source=seen.append))
-    assert seen == [str(tmp_path), "postgresql://***"]
+    scan([tmp_path, "s3://u:parola@b/k"], ScanOptions(on_source=seen.append))
+    assert seen == [str(tmp_path), "s3://***"]
     for size in (0, 100_001):
         with pytest.raises(ValueError):
             ScanOptions(sample_size=size)
@@ -346,3 +356,29 @@ def test_max_fields_counts_json_keys(tmp_path: Path) -> None:
         "genis.json"
     ]
     assert (container.fields_scanned, container.truncated) == (2, Truncation.MAX_FIELDS)
+
+
+class _FirstRows:
+    """A table read from its head: five identity numbers out of about a thousand rows."""
+
+    name = "public.kisiler"
+    kind = ContainerKind.TABLE
+
+    def __init__(self, values: list[str]) -> None:
+        self.values = values
+
+    def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
+        ref = FieldRef("tc_kimlik", "tc_kimlik")
+        for value in self.values:
+            yield [(ref, value)]
+        return ReadStats(5, 5, 1000, None, first_rows=True)
+
+
+def test_a_first_rows_sample_is_never_exact() -> None:
+    rng = random.Random(51)
+    result = _Scan(ScanOptions()).container(_FirstRows([synthetic.tckn(rng) for _ in range(5)]))
+    assert isinstance(result, ContainerResult)
+    assert result.first_rows
+    [field] = result.fields
+    [found] = field.detections
+    assert found.estimated_records == 1000  # scaled: five rows are not the whole table

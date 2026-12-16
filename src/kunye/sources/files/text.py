@@ -13,7 +13,7 @@ from typing import TextIO
 from kunye.limits import Limits
 from kunye.models import ContainerKind, Truncation
 from kunye.sources import FieldRef, ReadStats, Record
-from kunye.sources.files._io import BoundedText, detect_encoding, open_text
+from kunye.sources.files._io import BoundedText, Opener, detect_encoding, open_text
 from kunye.sources.files.walk import FoundFile
 from kunye.sources.sampling import pick, take
 
@@ -49,17 +49,17 @@ class TextContainer:
     def name(self) -> str:
         return self._found.name
 
-    def _open(self, encoding: str) -> BoundedText:
+    def _open(self, opener: Opener, encoding: str) -> BoundedText:
         return open_text(
-            self._found.path,
+            opener,
             max_bytes=self._limits.max_file_bytes,
             encoding=encoding,
             newline=None,
         )
 
-    def _count(self, encoding: str) -> tuple[int, Truncation | None]:
+    def _count(self, opener: Opener, encoding: str) -> tuple[int, Truncation | None]:
         count = 0
-        with self._open(encoding) as bounded:
+        with self._open(opener, encoding) as bounded:
             for _ in _lines(bounded.stream, self._limits.max_cell_chars):
                 if count == self._limits.max_rows_read:
                     return count, Truncation.MAX_ROWS_READ
@@ -67,10 +67,14 @@ class TextContainer:
             return count, Truncation.MAX_FILE_BYTES if bounded.truncated else None
 
     def read(self, sample_size: int) -> Generator[Record, None, ReadStats]:
-        encoding = detect_encoding(self._found.path)
-        count, truncated = self._count(encoding)
+        with self._found.blob.session() as opener:
+            return (yield from self._read(opener, sample_size))
+
+    def _read(self, opener: Opener, sample_size: int) -> Generator[Record, None, ReadStats]:
+        encoding = detect_encoding(opener)
+        count, truncated = self._count(opener, encoding)
         sampled, clipped = 0, False
-        with self._open(encoding) as bounded:
+        with self._open(opener, encoding) as bounded:
             lines = _lines(bounded.stream, self._limits.max_cell_chars)
             for text, cut in take(lines, pick(count, sample_size, self._found.name)):
                 clipped = clipped or cut
